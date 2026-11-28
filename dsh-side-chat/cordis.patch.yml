@@ -1,0 +1,5 @@
+# Side Chat bundle: one row. The Host half is empty; the browser half registers a
+# right-Sidebar tab type, its body seat, and the Session-header entry that opens it.
+- insert:
+    - id: side-chat
+      name: '@local/dsh-side-chat'

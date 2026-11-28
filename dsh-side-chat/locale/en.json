@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Side chat · 侧边对话",
+    "description": "Branch a detour off the current conversation and keep it in the right sidebar. Click 侧边对话 in the Session header: the plugin forks the current Session and opens the fork as a right-sidebar tab with the full composer, streaming, and tool rows, so a side question never rewrites the main thread. Clicking again reveals the same branch instead of forking twice, and closing the tab releases it. The fork is a real Session and appears in the workspace list like any other branch; it costs the Context it inherits from the Session it was branched at. With the plugin off, nothing is forked or shown.",
+    "detail": "docs/DETAIL.md"
+  }
+}
