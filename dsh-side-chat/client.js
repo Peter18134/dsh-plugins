@@ -2,31 +2,28 @@
  * Side Chat — the browser half of `@local/dsh-side-chat`.
  *
  * The job: a long answer is worth reading, and a question about one sentence of
- * it is not worth burying that answer under another wall of text. So a side
- * question leaves the conversation and comes back only when it is settled.
+ * it is not worth burying that answer under another wall of text — nor worth
+ * starting a whole agent for.
  *
- * Three ways in, one panel:
+ * So the side panel is not an agent. It is one model call:
  *
- *  - the Session header's 「侧边对话」 utility — open (or reveal) the branch;
- *  - the action row under a finalized answer — 「侧边追问」 opens the branch and
- *    quotes whatever the reader had selected into the side composer, so the
- *    question can be asked against exactly that passage;
- *  - the branch itself is a right-Sidebar tab of this package's own type, whose
- *    body hosts the branch Session's real Conversation through the shipped
- *    `conversation.content` factory — full composer, streaming, and tool rows.
+ *  - the reader highlights the passage that stopped making sense;
+ *  - a small chip appears under it, labelled 在侧边提问;
+ *  - pressing it opens this package's right-Sidebar tab, which posts the
+ *    question, the passage, and the answer being read to the Host half
+ *    (`POST /dsh-side-chat/ask`) and streams the reply back.
  *
- * A branch is a real Session: `ctx.sessions.fork` cuts the current conversation
- * at its latest completed Turn, so the side thread already knows what the main
- * thread was about without repeating it. The address is its durable identity:
+ * No fork, no tools, no session: the side panel cannot disturb the conversation
+ * it is helping with, and an answer costs one call instead of a whole turn.
+ * Follow-up questions reuse the same panel, so the thread of clarifications
+ * stays together while the main answer stays exactly where it was.
  *
- *     dsh-resource://sidechat/session/<childSessionId>?parent=<parentSessionId>
- *
- * and one resource occurrence retains the child for exactly as long as its tab
- * lives. Reopening reveals the same branch instead of forking a second time.
+ * The chip is this plugin's own overlay rather than DSH's selection bar: that
+ * bar has a single owner, and another plugin may hold it. Being independent
+ * means the chip works with any selection plugin installed, or none.
  *
  * Bundle format: the client module system executes only the factory below and
- * materializes it lazily. React comes from the platform module table, so this
- * file requires nothing else and declares no `dsh.client.external`.
+ * materializes it lazily. React comes from the platform module table.
  *
  * @module @local/dsh-side-chat/client
  */
@@ -36,59 +33,70 @@ window.__ModuleLoader__.load({
   factory: (require) => {
     const React = require('react')
     const h = React.createElement
-    const { useEffect, useRef, useState, useSyncExternalStore } = React
+    const { useCallback, useEffect, useRef, useState, useSyncExternalStore } = React
 
     const NS = 'sideChat'
-    /** Stage-one implementation identity; also the stage-two seat key. */
+    /** Tab type identity; also the stage-two seat key. */
     const TAB_ID = 'side-chat'
-    /** Tab type discriminator named by an open's claim. */
+    /** Tab type discriminator. */
     const KIND = 'side-chat'
-    /** Resource protocol this package owns. */
-    const PROTOCOL = 'sidechat'
-    const PREFIX = 'dsh-resource://' + PROTOCOL + '/session/'
+    /** Host route that performs the model call. */
+    const ROUTE = '/dsh-side-chat/ask'
     /** The Session-header utility's id. */
     const ENTRY_ID = 'side-chat.open'
     /** The action row's id under one finalized answer. */
     const ASK_ID = 'side-chat.ask'
     /** The selection chip's overlay id. */
     const CHIP_ID = 'side-chat.selection'
-    /** Longest selection carried into the side composer as a quote. */
-    const MAX_QUOTE = 4000
+    /** Longest passage carried into the panel. */
+    const MAX_QUOTE = 8000
+    /** Longest surrounding answer carried into the panel. */
+    const MAX_CONTEXT = 20000
+    /** Threads and entries kept per Session. */
+    const MAX_ENTRIES = 40
     /** Marks the injected stylesheet, so the plugin's effect can remove it. */
     const STYLE_ATTR = 'data-plugin'
 
     const STRINGS = {
       zh: {
-        entry: '侧边对话',
-        entryHint: '在右侧栏分叉一条支线，主对话不受打扰',
-        ask: '侧边追问',
-        askHint: '就选中的这一段去侧边问，主对话保持原样',
-        chipHint: '在侧边对话里追问这一段',
-        quoteOpen: '「',
-        quoteClose: '」',
-        opening: '正在分叉会话…',
-        tabTitle: '侧边对话',
-        loading: '正在打开支线会话…',
-        detail: '分叉失败',
-        openInMain: '在主栏打开',
-        unsupported: '这个版本的 DSH 不允许在侧栏里内嵌会话，只能在主栏打开支线。',
-        noSession: '先打开一个会话，再从标题栏分叉。',
+        entry: '侧边提问',
+        entryHint: '就主对话里的这一处，在侧栏问一个短问题',
+        ask: '侧边提问',
+        askHint: '就这一段在侧栏追问，主对话保持原样',
+        chip: '在侧边提问',
+        chipHint: '把这段拿到侧栏去问，主对话保持原样',
+        tabTitle: '侧边提问',
+        placeholder: '想问这一段的什么？Enter 发送，Shift+Enter 换行',
+        send: '发送',
+        thinking: '正在回答…',
+        stop: '停止',
+        clear: '清空这轮问答',
+        emptyTitle: '还没有问题',
+        emptyBody: '在主对话里选中一段，点「在侧边提问」；或者直接在这里提问。',
+        quotedLabel: '引用',
+        failed: '没有回答成功',
+        noModel: '当前没有可用模型。',
+        quoting: '已带入选中片段，补上你的问题即可。',
       },
       en: {
-        entry: 'Side chat',
-        entryHint: 'Branch a side conversation so the main thread stays as it is',
+        entry: 'Side question',
+        entryHint: 'Ask a short question about this part, in the sidebar',
         ask: 'Ask aside',
-        askHint: 'Ask about the selected passage in the side chat; the main thread keeps its answer',
-        chipHint: 'Ask about this passage in the side chat',
-        quoteOpen: '“',
-        quoteClose: '”',
-        opening: 'Branching the conversation…',
-        tabTitle: 'Side chat',
-        loading: 'Opening the side branch…',
-        detail: 'The branch failed',
-        openInMain: 'Open in the main column',
-        unsupported: 'This DSH build does not allow an embedded Conversation in the right sidebar; the branch can only open in the main column.',
-        noSession: 'Open a Session first, then branch from its header.',
+        askHint: 'Ask about this passage in the sidebar; the main thread keeps its answer',
+        chip: 'Ask aside',
+        chipHint: 'Take this passage to the sidebar; the main thread keeps its answer',
+        tabTitle: 'Side question',
+        placeholder: 'What about this passage? Enter to send, Shift+Enter for a new line',
+        send: 'Send',
+        thinking: 'Answering…',
+        stop: 'Stop',
+        clear: 'Clear this thread',
+        emptyTitle: 'No questions yet',
+        emptyBody: 'Select a passage in the conversation and press 在侧边提问, or just ask here.',
+        quotedLabel: 'Quoted',
+        failed: 'The answer failed',
+        noModel: 'No model is available right now.',
+        quoting: 'The passage is quoted here; add your question.',
       },
     }
 
@@ -115,13 +123,10 @@ window.__ModuleLoader__.load({
   color: var(--dsw-alias-label-primary);
 }
 .dsh-side-chat-entry:focus-visible,
-.dsh-side-chat-ask:focus-visible {
-  outline: 2px solid var(--dsw-alias-brand-primary);
-  outline-offset: 1px;
-}
+.dsh-side-chat-ask:focus-visible,
+.dsh-side-chat-chip button:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
 .dsh-side-chat-entry:disabled { cursor: progress; opacity: 0.6; }
-.dsh-side-chat-entry[data-error='true'] { color: var(--dsw-alias-state-error-primary); }
-.dsh-side-chat-entry svg { display: block; flex: none; }
+.dsh-side-chat-entry svg, .dsh-side-chat-ask svg, .dsh-side-chat-chip svg { display: block; flex: none; }
 .dsh-side-chat-ask {
   display: inline-flex;
   align-items: center;
@@ -138,12 +143,7 @@ window.__ModuleLoader__.load({
   white-space: nowrap;
   cursor: pointer;
 }
-.dsh-side-chat-ask:hover:not(:disabled) {
-  background: var(--dsw-alias-bg-layer-2);
-  color: var(--dsw-alias-label-primary);
-}
-.dsh-side-chat-ask:disabled { cursor: progress; opacity: 0.6; }
-.dsh-side-chat-ask svg { display: block; flex: none; }
+.dsh-side-chat-ask:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); }
 .dsh-side-chat-chip {
   position: fixed;
   z-index: 40;
@@ -152,26 +152,21 @@ window.__ModuleLoader__.load({
 .dsh-side-chat-chip button {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  width: 28px;
+  gap: 5px;
   height: 28px;
-  padding: 0;
+  padding: 0 10px;
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 8px;
   background: var(--dsw-alias-bg-overlay);
   color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
   box-shadow: 0 4px 14px rgb(0 0 0 / 18%);
   cursor: pointer;
 }
-.dsh-side-chat-chip button:hover {
-  background: var(--dsw-alias-bg-layer-2);
-  border-color: var(--dsw-alias-brand-primary);
-}
-.dsh-side-chat-chip button:focus-visible {
-  outline: 2px solid var(--dsw-alias-brand-primary);
-  outline-offset: 1px;
-}
-.dsh-side-chat-chip svg { display: block; }
+.dsh-side-chat-chip button:hover { background: var(--dsw-alias-bg-layer-2); border-color: var(--dsw-alias-brand-primary); }
 .dsh-side-chat-panel {
   display: flex;
   flex-direction: column;
@@ -181,24 +176,95 @@ window.__ModuleLoader__.load({
   min-height: 0;
   background: var(--dsw-specific-sidebar-fill);
 }
-.dsh-side-chat-panel > * { min-height: 0; }
-.dsh-side-chat-status {
+.dsh-side-chat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--dsw-alias-border-l1);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+}
+.dsh-side-chat-head button {
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.dsh-side-chat-head button:hover { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); }
+.dsh-side-chat-thread {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px;
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 18px 16px;
+  gap: 12px;
+}
+.dsh-side-chat-empty {
+  margin: auto;
+  max-width: 32ch;
+  text-align: center;
   color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.dsh-side-chat-empty strong { display: block; margin-bottom: 4px; color: var(--dsw-alias-label-primary); font-size: 13px; }
+.dsh-side-chat-q {
+  align-self: flex-end;
+  max-width: 90%;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.dsh-side-chat-a {
+  align-self: stretch;
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.dsh-side-chat-a[data-pending='true'] { color: var(--dsw-alias-label-secondary); }
+.dsh-side-chat-a[data-failed='true'] { color: var(--dsw-alias-state-error-primary); }
+.dsh-side-chat-composer {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--dsw-alias-border-l1);
+}
+.dsh-side-chat-composer textarea {
+  width: 100%;
+  min-height: 56px;
+  max-height: 180px;
+  resize: none;
+  padding: 8px 10px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
   font-size: 13px;
   line-height: 1.5;
 }
-.dsh-side-chat-status strong {
-  color: var(--dsw-alias-label-primary);
-  font-weight: 600;
-}
-.dsh-side-chat-status button {
+.dsh-side-chat-composer textarea:focus { outline: none; border-color: var(--dsw-alias-brand-primary); }
+.dsh-side-chat-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.dsh-side-chat-actions button {
   height: 28px;
-  padding: 0 10px;
+  padding: 0 12px;
   border: 1px solid var(--dsw-alias-border-l1);
   border-radius: 8px;
   background: var(--dsw-alias-bg-layer-1);
@@ -207,79 +273,30 @@ window.__ModuleLoader__.load({
   font-size: 12px;
   cursor: pointer;
 }
-.dsh-side-chat-status button:hover { background: var(--dsw-alias-bg-layer-2); }
+.dsh-side-chat-actions button[data-primary='true'] {
+  border-color: transparent;
+  background: var(--dsw-alias-brand-primary);
+  color: #fff;
+}
+.dsh-side-chat-actions button:disabled { opacity: 0.55; cursor: not-allowed; }
 `
 
     /**
-     * Compose the durable address of one side branch.
-     * @param childId - forked Session shown in the panel.
-     * @param parentId - Session it was branched from.
-     * @returns the canonical resource address.
+     * Cut text to a bound.
+     * @param value - candidate text.
+     * @param max - maximum length.
+     * @returns the bounded text.
      */
-    function composeAddress(childId, parentId) {
-      return PREFIX + encodeURIComponent(childId) + '?parent=' + encodeURIComponent(parentId)
+    function clip(value, max) {
+      if (typeof value !== 'string') return ''
+      return value.length <= max ? value : value.slice(0, max)
     }
 
     /**
-     * Parse one side-branch address.
-     * @param value - possible address.
-     * @returns both Session ids, or `undefined` for another or malformed address.
-     */
-    function parseAddress(value) {
-      if (typeof value !== 'string' || value === '') return undefined
-      let url
-      try {
-        url = new URL(value)
-      } catch (_invalidUrl) {
-        return undefined
-      }
-      if (url.protocol !== 'dsh-resource:' || url.hostname.toLowerCase() !== PROTOCOL) return undefined
-      const parts = url.pathname.split('/').filter((part) => part !== '')
-      if (parts.length !== 2 || parts[0] !== 'session') return undefined
-      const parentId = url.searchParams.get('parent')
-      if (parentId === null || parentId === '') return undefined
-      try {
-        return { childId: decodeURIComponent(parts[1]), parentId }
-      } catch (_invalidEncoding) {
-        return undefined
-      }
-    }
-
-    /**
-     * Resolve once the resource occurrence is released.
-     * @param signal - occurrence lifetime.
-     * @returns a promise that never rejects.
-     */
-    function waitForAbort(signal) {
-      if (signal.aborted) return Promise.resolve()
-      return new Promise((resolve) => {
-        signal.addEventListener('abort', () => { resolve() }, { once: true })
-      })
-    }
-
-    /**
-     * Turn reader-selected text into the opening of a composer draft: the passage
-     * in this language's quotation marks, then a blank line for the question.
-     * @param text - raw selection text.
-     * @param open - opening mark.
-     * @param close - closing mark.
-     * @returns the draft prefix, or `''` when nothing usable was selected.
-     */
-    function quoteDraft(text, open, close) {
-      if (typeof text !== 'string') return ''
-      const trimmed = text.replace(/\r\n/g, '\n').trim()
-      if (trimmed === '') return ''
-      const clipped = trimmed.length > MAX_QUOTE
-        ? trimmed.slice(0, MAX_QUOTE).trimEnd() + '…'
-        : trimmed
-      return open + clipped + close + '\n\n'
-    }
-
-    /**
-     * Read the passage the reader highlighted in the conversation, with where it
-     * sits on screen. A highlight inside this plugin's own panel, or inside any
-     * text field, is not a passage under discussion, so it is ignored.
-     * @returns the text and its bounding box, or `undefined`.
+     * Read the passage the reader highlighted, with where it sits on screen. A
+     * highlight inside this plugin's own panel, or inside a text field, is not a
+     * passage under discussion.
+     * @returns the text, its bounding box, and the element it lives in.
      */
     function readSelectionRange() {
       try {
@@ -295,31 +312,43 @@ window.__ModuleLoader__.load({
         if (element.closest('[data-chat-turn]') === null) return undefined
         const rect = selection.getRangeAt(0).getBoundingClientRect()
         if (rect.width === 0 && rect.height === 0) return undefined
-        return { text, rect }
+        return { text, rect, element }
       } catch (_unavailable) {
         return undefined
       }
     }
 
     /**
-     * Read the text the reader highlighted in the conversation.
-     * @returns the selected text, or `''`.
+     * Read the conversation text around one element: the Turn it belongs to, or
+     * the last Turn on screen. This is the context the model answers from.
+     * @param element - element inside the conversation.
+     * @returns the bounded text, or `''`.
      */
-    function readSelection() {
-      const range = readSelectionRange()
-      return range === undefined ? '' : range.text
+    function contextOf(element) {
+      try {
+        let turn = element === undefined || element === null ? null : element.closest?.('[data-chat-turn]')
+        if (turn === null || turn === undefined) {
+          const turns = document.querySelectorAll('[data-chat-turn]')
+          turn = turns.length === 0 ? null : turns[turns.length - 1]
+        }
+        if (turn === null) return ''
+        const text = String(turn.innerText ?? turn.textContent ?? '').trim()
+        return clip(text, MAX_CONTEXT)
+      } catch (_unavailable) {
+        return ''
+      }
     }
 
     /**
-     * Tiny observable holding the selection chip's placement. The chip is an
-     * overlay entry, so its position has to travel through a store rather than
-     * props.
-     * @returns the observable snapshot source and its two verbs.
+     * Tiny observable holding the selection chip's placement; the chip is an
+     * overlay entry, so its position travels through a store rather than props.
+     * @returns the observable snapshot source and its verbs.
      */
     function createChipStore() {
-      const hidden = { visible: false, left: 0, top: 0, text: '', sessionId: '' }
+      const hidden = { visible: false, left: 0, top: 0, text: '', context: '' }
       let state = hidden
       const listeners = new Set()
+      const publish = () => { for (const listener of listeners) listener() }
       return {
         getSnapshot: () => state,
         subscribe: (listener) => {
@@ -329,30 +358,81 @@ window.__ModuleLoader__.load({
         hide: () => {
           if (!state.visible) return
           state = hidden
-          for (const listener of listeners) listener()
+          publish()
         },
         show: (next) => {
           if (state.visible && state.left === next.left && state.top === next.top
-            && state.text === next.text && state.sessionId === next.sessionId) return
+            && state.text === next.text && state.context === next.context) return
           state = { visible: true, ...next }
-          for (const listener of listeners) listener()
+          publish()
         },
       }
     }
 
     /**
-     * Capture the highlight on press: a click moves focus and collapses the
-     * selection before `click` fires, so the press is the last moment it exists.
-     * @param element - the pressed button, when it needs focus held.
-     * @param set - receives the captured text.
-     * @returns the press handler.
+     * Load one Session's side-panel thread.
+     * @param sessionId - owning Session.
+     * @returns the stored entries.
      */
-    function captureSelectionOnPress(set) {
-      return (event) => {
-        set(readSelection())
-        // Keep the highlight and the reader's place in the transcript.
-        event.preventDefault()
+    function loadThread(sessionId) {
+      try {
+        const raw = window.localStorage.getItem(threadKey(sessionId))
+        if (raw === null) return []
+        const parsed = JSON.parse(raw)
+        if (!Array.isArray(parsed)) return []
+        return parsed
+          .filter((entry) => entry !== null && typeof entry === 'object' && typeof entry.q === 'string')
+          .slice(-MAX_ENTRIES)
+          .map((entry) => ({ q: entry.q, a: typeof entry.a === 'string' ? entry.a : '', error: entry.error === true }))
+      } catch (_unavailable) {
+        return []
       }
+    }
+
+    /**
+     * Persist one Session's side-panel thread.
+     * @param sessionId - owning Session.
+     * @param entries - thread to store.
+     */
+    function saveThread(sessionId, entries) {
+      try {
+        window.localStorage.setItem(threadKey(sessionId), JSON.stringify(entries.slice(-MAX_ENTRIES)))
+      } catch (_unavailable) {
+        // A blocked storage keeps the thread in memory for this page only.
+      }
+    }
+
+    /**
+     * Storage key of one Session's thread.
+     * @param sessionId - owning Session.
+     * @returns the key.
+     */
+    function threadKey(sessionId) {
+      return 'dsh.side-chat.thread.v1:' + String(sessionId ?? 'unknown')
+    }
+
+    /**
+     * Read one SSE frame list from a buffered response chunk.
+     * @param buffer - unparsed text so far.
+     * @returns the parsed payloads and the remaining buffer.
+     */
+    function drainFrames(buffer) {
+      const payloads = []
+      let rest = buffer
+      for (;;) {
+        const boundary = rest.indexOf('\n\n')
+        if (boundary < 0) break
+        const frame = rest.slice(0, boundary)
+        rest = rest.slice(boundary + 2)
+        const line = frame.split('\n').find((candidate) => candidate.startsWith('data: '))
+        if (line === undefined) continue
+        try {
+          payloads.push(JSON.parse(line.slice(6)))
+        } catch (_invalidFrame) {
+          // A frame this side cannot read is skipped rather than failing the answer.
+        }
+      }
+      return { payloads, rest }
     }
 
     /** The branch glyph: one trunk splitting into a second thread. */
@@ -375,15 +455,13 @@ window.__ModuleLoader__.load({
       )
     }
 
-    /** Required browser services: seats, copy, Sessions, the right column, resources, the composer. */
-    const inject = [
-      'slots', 'locale', 'sessions', 'sidebarRight', 'sidebarRightTabs', 'resources', 'conversation', 'uiWorkspace',
-    ]
+    /** Required browser services: seats, copy, the right column, and the locale. */
+    const inject = ['slots', 'locale', 'sidebarRight', 'sidebarRightTabs']
 
     /**
-     * Contribute the tab type, its conversation body, the header utility, and the
-     * per-answer action.
-     * @param ctx - the browser plugin context with every injected service.
+     * Contribute the tab type and body, the header utility, the per-answer
+     * action, and the selection chip.
+     * @param ctx - the browser plugin context.
      */
     function apply(ctx) {
       ctx.effect(() => ctx.locale.register(NS, STRINGS), 'side-chat: dictionaries')
@@ -397,35 +475,48 @@ window.__ModuleLoader__.load({
         return () => { style.remove() }
       }, 'side-chat: styles')
 
-      /** Placement of the selection chip; see `createChipStore`. */
+      /** Placement of the selection chip. */
       const chip = createChipStore()
 
       /**
-       * The chip itself: one icon under the highlight, outside DSH's own
-       * selection bar. It belongs to this package alone, so it appears the same
-       * whether or not any other selection plugin is installed.
+       * Open (or reveal) the side panel and hand it one passage to ask about.
+       * @param entry - the passage and the answer around it.
+       */
+      function openSideChat(entry) {
+        const params = {
+          quoted: clip(entry?.quoted ?? '', MAX_QUOTE),
+          context: clip(entry?.context ?? '', MAX_CONTEXT),
+          at: Date.now(),
+        }
+        try {
+          ctx.sidebarRight.openTab(KIND, { params })
+        } catch (error) {
+          console.warn('[side-chat] could not open the side panel:', error)
+        }
+      }
+
+      /**
+       * The chip under the highlight: this package's own affordance, so it works
+       * with any selection plugin installed, or none.
        * @returns the chip, or nothing while no passage is highlighted.
        */
       function SelectionChip() {
         const state = useSyncExternalStore(chip.subscribe, chip.getSnapshot, chip.getSnapshot)
         if (!state.visible) return null
         const open = () => {
-          const text = state.text
-          const sessionId = state.sessionId
+          const entry = { quoted: state.text, context: state.context }
           chip.hide()
-          openSideChat(sessionId, text).catch((error) => {
-            console.warn('[side-chat] could not open the side branch:', error)
-          })
+          openSideChat(entry)
         }
         return h('div', { className: 'dsh-side-chat-chip', style: { left: state.left + 'px', top: state.top + 'px' } },
           h('button', {
             type: 'button',
             title: t('chipHint'),
-            'aria-label': t('ask'),
+            'aria-label': t('chip'),
             // Hold the highlight: the press must not collapse the passage it acts on.
             onMouseDown: (event) => { event.preventDefault() },
             onClick: open,
-          }, h(BranchGlyph)),
+          }, h(BranchGlyph), h('span', null, t('chip'))),
         )
       }
 
@@ -438,11 +529,9 @@ window.__ModuleLoader__.load({
           frame = 0
           const range = readSelectionRange()
           if (range === undefined) { chip.hide(); return }
-          const sessionId = ctx.sidebarRight.mounted.getSnapshot()
-          if (typeof sessionId !== 'string' || sessionId === '') { chip.hide(); return }
           const top = Math.min(Math.max(8, range.rect.bottom + 10), window.innerHeight - 44)
-          const left = Math.max(8, Math.min(range.rect.left, window.innerWidth - 44))
-          chip.show({ left, top, text: range.text, sessionId })
+          const left = Math.max(8, Math.min(range.rect.left, window.innerWidth - 190))
+          chip.show({ left, top, text: range.text, context: contextOf(range.element) })
         }
         const schedule = () => {
           if (frame !== 0) return
@@ -468,325 +557,248 @@ window.__ModuleLoader__.load({
       }, 'side-chat: selection tracking')
 
       /**
-       * The branch's Conversation, rendered by the shipped content factory: the
-       * same body the main column draws, so the side chat keeps every tool row,
-       * the streaming transcript, and the composer.
-       *
-       * This is a slot entry of its own (`side-chat.host`) rather than inline in
-       * the tab body because the factory reads the Session it belongs to from the
-       * render scope: as an entry rendered *inside* the tab body's
-       * `SessionProvider`, its scope is the branch, and the factory pointed at it
-       * belongs to the branch.
-       * @param props - the entry seats plus the factory renderer.
-       * @returns the chat transcript and its resident composer.
-       */
-      function SideChatHost(props) {
-        const { renderFactorySlot } = props
-        if (typeof renderFactorySlot !== 'function') return h(Status, { title: t('unsupported') })
-        return renderFactorySlot('conversation.content', { variant: 'embedded', phase: 'active', hero: false }, {
-          slots: { views: FactoryViews },
-        })
-      }
-
-      /** The factory's caller-selectable View position: the Chat transcript. */
-      function FactoryViews(props) {
-        return props.renderSlot('conversation.session', { view: 'chat' })
-      }
-
-      /**
-       * Resolve the reference held by one resource occurrence.
-       * @param resource - the occurrence read by `useResource`.
-       * @returns the retained Session reference, or `undefined` while opening.
-       */
-      function referenceOf(resource) {
-        const value = resource === undefined || resource === null ? undefined : resource.value
-        if (value === undefined || value === null) return undefined
-        return value.reference
-      }
-
-      /** One empty-state row with an optional action. */
-      function Status(props) {
-        return h('div', { className: 'dsh-side-chat-status' },
-          h('strong', null, props.title),
-          props.detail === undefined ? null : h('span', null, props.detail),
-          props.children,
-        )
-      }
-
-      /**
-       * The tab body: a Session area around the branch, then the host entry that
-       * draws the branch's Conversation inside it.
+       * The panel: one question, one streamed answer, and the thread of earlier
+       * ones. It talks to the Host half's route and to nothing else.
        * @param props - the tab seats supplied by the right Sidebar.
-       * @returns the pane content.
+       * @returns the panel.
        */
-      function SideChatTab(props) {
-        const { useResource, useTabInfo, SessionProvider, renderSlot } = props
+      function SideChatPanel(props) {
+        const { useTabInfo, sessionId } = props
         const info = typeof useTabInfo === 'function' ? useTabInfo() : undefined
-        const tab = info === undefined ? undefined : info.tab
-        const resource = typeof useResource === 'function' && tab !== undefined
-          ? useResource(tab.contentId)
-          : undefined
-        const reference = referenceOf(resource)
+        const navigation = info === undefined || info.tab === undefined ? undefined : info.tab.navigation
+        const params = navigation === undefined ? undefined : navigation.params
+        const [thread, setThread] = useState(() => loadThread(sessionId))
+        const [draft, setDraft] = useState('')
+        const [busy, setBusy] = useState(false)
+        const context = useRef({ quoted: '', context: '' })
+        const handledAt = useRef(-1)
+        const scrollRef = useRef(null)
+        const abortRef = useRef(null)
 
-        if (typeof SessionProvider !== 'function' || typeof renderSlot !== 'function') {
-          const parsed = tab === undefined ? undefined : parseAddress(tab.contentId)
-          return h('div', { className: 'dsh-side-chat-panel' },
-            h(Status, { title: t('unsupported') },
-              parsed === undefined ? null : h('button', {
-                type: 'button',
-                onClick: () => { ctx.uiWorkspace.openSession(parsed.childId) },
-              }, t('openInMain')),
-            ),
-          )
+        // A new passage arriving from the chip, the answer action, or the header
+        // utility: quote it and focus the composer, keeping any earlier questions.
+        useEffect(() => {
+          if (params === undefined || params === null) return
+          const at = typeof params.at === 'number' ? params.at : 0
+          if (at === handledAt.current) return
+          handledAt.current = at
+          context.current = {
+            quoted: typeof params.quoted === 'string' ? params.quoted : '',
+            context: typeof params.context === 'string' ? params.context : '',
+          }
+          if (context.current.quoted !== '') {
+            const quoted = '「' + context.current.quoted.trim() + '」\n\n'
+            setDraft((previous) => (previous.trim() === '' ? quoted : previous + '\n\n' + quoted))
+          }
+        }, [params])
+
+        useEffect(() => {
+          saveThread(sessionId, thread)
+        }, [sessionId, thread])
+
+        useEffect(() => {
+          const node = scrollRef.current
+          if (node !== null) node.scrollTop = node.scrollHeight
+        }, [thread])
+
+        useEffect(() => () => {
+          if (abortRef.current !== null) abortRef.current.abort()
+        }, [])
+
+        const patchLast = useCallback((patch) => {
+          setThread((previous) => {
+            if (previous.length === 0) return previous
+            const next = previous.slice()
+            next[next.length - 1] = { ...next[next.length - 1], ...patch }
+            return next
+          })
+        }, [])
+
+        const ask = useCallback(async () => {
+          const question = draft.trim()
+          if (question === '' || busy) return
+          const history = thread.slice(-8).map((entry) => ({ q: entry.q, a: entry.a }))
+          setThread((previous) => [...previous, { q: question, a: '', error: false }])
+          setDraft('')
+          setBusy(true)
+
+          const controller = new AbortController()
+          abortRef.current = controller
+          let answer = ''
+          try {
+            const response = await fetch(ROUTE, {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              credentials: 'same-origin',
+              signal: controller.signal,
+              body: JSON.stringify({
+                question,
+                quoted: context.current.quoted,
+                context: context.current.context,
+                history,
+                locale: String(typeof navigator === 'undefined' ? '' : navigator.language).toLowerCase().startsWith('zh') ? 'zh' : 'en',
+              }),
+            })
+            if (response.ok !== true || response.body === null) throw new Error('HTTP ' + response.status)
+            const reader = response.body.getReader()
+            const decoder = new TextDecoder()
+            let buffer = ''
+            let failure = ''
+            for (;;) {
+              const chunk = await reader.read()
+              if (chunk.done === true) break
+              buffer += decoder.decode(chunk.value, { stream: true })
+              const drained = drainFrames(buffer)
+              buffer = drained.rest
+              for (const payload of drained.payloads) {
+                if (typeof payload.delta === 'string') {
+                  answer += payload.delta
+                  patchLast({ a: answer })
+                } else if (typeof payload.error === 'string') {
+                  failure = payload.error
+                }
+              }
+            }
+            if (failure !== '') throw new Error(failure)
+            if (answer === '') {
+              patchLast({ a: t('failed'), error: true })
+            }
+          } catch (error) {
+            if (controller.signal.aborted === true) {
+              patchLast({ a: answer === '' ? t('stop') : answer })
+            } else {
+              const message = error instanceof Error ? error.message : String(error)
+              console.warn('[side-chat] the side answer failed:', error)
+              patchLast({ a: answer === '' ? t('failed') + '：' + message : answer, error: true })
+            }
+          } finally {
+            abortRef.current = null
+            setBusy(false)
+          }
+        }, [busy, draft, patchLast, thread])
+
+        const stop = () => {
+          if (abortRef.current !== null) abortRef.current.abort()
         }
 
-        if (reference === undefined) {
-          return h('div', { className: 'dsh-side-chat-panel' },
-            h(Status, { title: t('loading') }))
+        const onKeyDown = (event) => {
+          if (event.key !== 'Enter' || event.shiftKey) return
+          event.preventDefault()
+          void ask()
         }
+
+        const list = thread.length === 0
+          ? h('div', { className: 'dsh-side-chat-empty' },
+            h('strong', null, t('emptyTitle')),
+            h('span', null, t('emptyBody')))
+          : thread.map((entry, index) => h(React.Fragment, { key: index },
+            h('div', { className: 'dsh-side-chat-q' }, entry.q),
+            h('div', {
+              className: 'dsh-side-chat-a',
+              'data-pending': entry.a === '' && busy && index === thread.length - 1 ? 'true' : 'false',
+              'data-failed': entry.error === true ? 'true' : 'false',
+            }, entry.a === ''
+              ? (busy && index === thread.length - 1 ? t('thinking') : '')
+              : entry.a)))
 
         return h('div', { className: 'dsh-side-chat-panel' },
-          h(SessionProvider, { session: reference }, renderSlot('side-chat.host', {})))
+          h('div', { className: 'dsh-side-chat-head' },
+            h('span', null, t('tabTitle')),
+            h('button', {
+              type: 'button',
+              title: t('clear'),
+              onClick: () => { setThread([]); context.current = { quoted: '', context: '' } },
+            }, t('clear'))),
+          h('div', { className: 'dsh-side-chat-thread', ref: scrollRef }, list),
+          h('div', { className: 'dsh-side-chat-composer' },
+            h('textarea', {
+              value: draft,
+              placeholder: t('placeholder'),
+              'aria-label': t('placeholder'),
+              onChange: (event) => { setDraft(event.target.value) },
+              onKeyDown,
+            }),
+            h('div', { className: 'dsh-side-chat-actions' },
+              busy ? h('button', { type: 'button', onClick: stop }, t('stop')) : null,
+              h('button', {
+                type: 'button',
+                'data-primary': 'true',
+                disabled: busy || draft.trim() === '',
+                onClick: () => { void ask() },
+              }, t('send')))))
       }
 
       /**
-       * Find a side-branch tab already open for one Session.
-       * @param sessionId - the Session it was branched from.
-       * @returns the tab record, when one is still open.
-       */
-      function findOpenTab(sessionId) {
-        let records = []
-        try {
-          records = ctx.sidebarRight.tabsIn(sessionId)
-        } catch (_notAdopted) {
-          return undefined
-        }
-        return records.find((record) => {
-          if (record === undefined || record.kind !== KIND) return false
-          const parsed = parseAddress(record.contentId)
-          return parsed !== undefined && parsed.parentId === sessionId
-        })
-      }
-
-      /**
-       * Branch off one Session. A conversation with history forks at its latest
-       * completed Turn; one with nothing to inherit yet (a blank Session, or a
-       * Turn still being written) gets a fresh Session in the same directory
-       * instead of an error, because the panel is still useful there.
-       * @param sessionId - the Session to branch from.
-       * @returns the branched or created Session id.
-       */
-      async function branchOf(sessionId) {
-        try {
-          return await ctx.sessions.fork({ sessionId, increaseTitle: false })
-        } catch (forkError) {
-          const listed = ctx.sessions.list.getSnapshot().byId
-          const cwd = listed === undefined ? undefined : listed[sessionId]?.cwd
-          console.warn('[side-chat] fork unavailable, starting a fresh side conversation:', forkError)
-          return await ctx.sessions.create(cwd === undefined ? {} : { cwd })
-        }
-      }
-
-      /**
-       * Put a quoted passage into the side branch's own composer, without
-       * stealing the main composer. The initialization needs the exact retained
-       * Session generation, so this retains its own short reference around the
-       * call and releases it again.
-       * @param childId - the branch Session.
-       * @param quote - selected text to quote.
-       */
-      function prefill(childId, quote) {
-        const draft = quoteDraft(quote, t('quoteOpen'), t('quoteClose'))
-        if (draft === '') return
-        const controller = new AbortController()
-        let reference
-        try {
-          reference = ctx.sessions.retain(childId, { source: 'sideChat', signal: controller.signal })
-          const binding = reference.binding
-          if (binding === undefined) return
-          const result = ctx.conversation.input.requestDraftInitialization(binding, {
-            prompt: draft,
-            whenDraftExists: 'append',
-          })
-          if (result === 'blocked') console.warn('[side-chat] the side composer was busy; the passage was not quoted')
-        } catch (error) {
-          console.warn('[side-chat] could not quote the passage into the side composer:', error)
-        } finally {
-          if (reference !== undefined) reference.release()
-        }
-      }
-
-      /**
-       * Open the side branch of one Session: reveal the existing tab, or branch
-       * and then open it, quoting the reader's selection either way.
-       * @param sessionId - the Session to branch from.
-       * @param quote - selected text, when the gesture carried one.
-       * @returns the branch that is now open, and whether it was already open.
-       */
-      async function openSideChat(sessionId, quote) {
-        const existing = findOpenTab(sessionId)
-        if (existing !== undefined) {
-          const parsed = parseAddress(existing.contentId)
-          ctx.sidebarRight.openResource(existing.contentId)
-          if (parsed !== undefined) prefill(parsed.childId, quote)
-          return { address: existing.contentId, reused: true }
-        }
-        const childId = await branchOf(sessionId)
-        const address = composeAddress(childId, sessionId)
-        ctx.sidebarRight.openResource(address)
-        prefill(childId, quote)
-        return { address, reused: false }
-      }
-
-      /**
-       * The Session-header utility: one press branches (or reveals) the side
-       * chat, quoting a live selection when there is one.
+       * The Session-header utility: open the panel, quoting a live selection.
        * @param props - the Session seats supplied by the header.
        * @returns the utility button.
        */
-      function HeaderEntry(props) {
-        const sessionId = props.sessionId
-        const [busy, setBusy] = useState(false)
-        const [failure, setFailure] = useState(null)
-        const button = useRef(null)
-        const selected = useRef('')
-        const mounted = useRef(true)
-        useEffect(() => () => { mounted.current = false }, [])
-
-        const run = () => {
-          if (busy) return
-          if (typeof sessionId !== 'string' || sessionId === '') {
-            setFailure(t('noSession'))
-            return
-          }
-          setBusy(true)
-          setFailure(null)
-          openSideChat(sessionId, selected.current).then((result) => {
-            if (!mounted.current) return
-            setBusy(false)
-            // Left on the button for anyone inspecting the DOM: `reuse` means the
-            // press revealed the branch that was already open.
-            if (button.current !== null) button.current.dataset.sideChatResult = result.reused ? 'reuse' : 'branch'
-          }, (error) => {
-            if (!mounted.current) return
-            setBusy(false)
-            setFailure(error instanceof Error ? error.message : String(error))
-            if (button.current !== null) button.current.dataset.sideChatResult = 'failed'
-            console.warn('[side-chat] could not open the side branch:', error)
-          })
-        }
-
+      function HeaderEntry() {
+        const selected = useRef({ quoted: '', context: '' })
         return h('button', {
-          ref: button,
           type: 'button',
           className: 'dsh-side-chat-entry',
-          'data-error': failure === null ? 'false' : 'true',
-          disabled: busy,
-          title: failure === null ? t('entryHint') : t('detail') + ': ' + failure,
+          title: t('entryHint'),
           'aria-label': t('entry'),
-          onMouseDown: captureSelectionOnPress((text) => { selected.current = text }),
-          onClick: run,
+          onMouseDown: (event) => {
+            const range = readSelectionRange()
+            selected.current = {
+              quoted: range === undefined ? '' : range.text,
+              context: contextOf(range === undefined ? null : range.element),
+            }
+            event.preventDefault()
+          },
+          onClick: () => { openSideChat(selected.current) },
         },
           h(BranchGlyph),
-          h('span', null, busy ? t('opening') : t('entry')),
+          h('span', null, t('entry')),
         )
       }
 
       /**
        * The action under one finalized answer: the place a reader actually is
        * when a passage stops making sense.
-       * @param props - the message id and the Session seats of the action row.
        * @returns the action button.
        */
-      function AskFromAnswer(props) {
-        const sessionId = props.sessionId
-        const [busy, setBusy] = useState(false)
-        const selected = useRef('')
-        const mounted = useRef(true)
-        useEffect(() => () => { mounted.current = false }, [])
-
-        const run = () => {
-          if (busy || typeof sessionId !== 'string' || sessionId === '') return
-          setBusy(true)
-          openSideChat(sessionId, selected.current).then(() => {
-            if (mounted.current) setBusy(false)
-          }, (error) => {
-            if (!mounted.current) return
-            setBusy(false)
-            console.warn('[side-chat] could not open the side branch:', error)
-          })
-        }
-
+      function AskFromAnswer() {
+        const selected = useRef({ quoted: '', context: '' })
         return h('button', {
           type: 'button',
           className: 'dsh-side-chat-ask',
-          disabled: busy,
           title: t('askHint'),
           'aria-label': t('ask'),
-          onMouseDown: captureSelectionOnPress((text) => { selected.current = text }),
-          onClick: run,
+          onMouseDown: (event) => {
+            const range = readSelectionRange()
+            selected.current = {
+              quoted: range === undefined ? '' : range.text,
+              context: contextOf(range === undefined ? null : range.element),
+            }
+            event.preventDefault()
+          },
+          onClick: () => { openSideChat(selected.current) },
         },
           h(BranchGlyph, { size: 12 }),
           h('span', null, t('ask')),
         )
       }
 
-      // The branch's resource occurrence: retain the fork for exactly as long as
-      // its tab lives, and hand the body the reference that keeps it open.
-      ctx.effect(() => ctx.resources.register({
-        protocol: PROTOCOL,
-        async *open(address, { signal }) {
-          const parsed = parseAddress(address)
-          if (parsed === undefined) throw new Error('side-chat: invalid address "' + address + '"')
-          if (signal.aborted) return
-          const reference = ctx.sessions.retain(parsed.childId, { source: 'sideChat', signal })
-          try {
-            yield { ok: true, value: { address: parsed, reference } }
-            await waitForAbort(signal)
-          } finally {
-            reference.release()
-          }
-        },
-      }), 'side-chat: branch resources')
-
-      // Stage one: what the tab type is, and which addresses it claims.
+      // Stage one: a page type — opened by name, with no resource of its own.
       ctx.effect(() => ctx.sidebarRightTabs.register({
         id: TAB_ID,
         kind: KIND,
-        patterns: [PREFIX + '**'],
         priority: 'extension',
-        canOpen: (address) => parseAddress(address) !== undefined,
-        title: (address) => {
-          const parsed = parseAddress(address)
-          if (parsed === undefined) return t('tabTitle')
-          const listed = ctx.sessions.list.getSnapshot().byId
-          const title = listed === undefined ? undefined : listed[parsed.childId]?.displayTitle
-          return typeof title === 'string' && title !== '' ? title : t('tabTitle')
-        },
+        keepMounted: true,
+        title: () => t('tabTitle'),
       }), 'side-chat: tab type')
 
-      // Stage two: the body under the same key, plus its own Session-scoped child
-      // seat. The child declaration is what supplies the `SessionProvider` the
-      // body wraps the host entry in — and because the key belongs to this
-      // package, it never collides with the seat another plugin may declare for a
-      // tab type of its own.
+      // Stage two: the panel under the same key.
       ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
         name: 'sidebar.right.pane.tab',
         key: TAB_ID,
         locale: NS,
-        children: { 'side-chat.host': { kind: 'single', scope: 'session' } },
-      }, SideChatTab)), 'side-chat: tab body')
+      }, SideChatPanel)), 'side-chat: tab body')
 
-      // The branch's Conversation host, rendered inside the tab body's Session
-      // area so the shipped content factory draws the branch, not the Session on
-      // screen.
-      ctx.effect(() => ctx.slots.inject('side-chat.host', () => ctx.slots.register({
-        name: 'side-chat.host',
-        locale: NS,
-      }, SideChatHost)), 'side-chat: conversation host')
-
-      // Two ways in: the Session header, and the action row of the answer the
-      // reader is looking at.
+      // Three ways in: the header, the answer's action row, and the chip.
       ctx.effect(() => ctx.slots.inject('conversation.session.header.utilities', () => ctx.slots.register({
         name: 'conversation.session.header.utilities',
         id: ENTRY_ID,
@@ -803,8 +815,6 @@ window.__ModuleLoader__.load({
         label: () => t('ask'),
       }, AskFromAnswer)), 'side-chat: answer action')
 
-      // The chip lives in the frame-wide overlay, above every column, and is
-      // positioned by the selection tracker rather than by a layout slot.
       ctx.effect(() => ctx.slots.inject('shell.overlay', () => ctx.slots.register({
         name: 'shell.overlay',
         id: CHIP_ID,
