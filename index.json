@@ -122,7 +122,7 @@
         "zh": "侧边提问 Side question"
       },
       "description": {
-        "en": "When a sentence in a long answer stops making sense, select it and press the 在侧边提问 chip that appears below: the right sidebar opens a question panel with that passage already quoted, and you only add the question. It is not an agent — one call to the model you already selected, streamed back in seconds, about exactly that passage. The main thread keeps its answer however many passages you ask about. The chip is this plugin's own overlay, so DSH's selection bar and any other selection plugin keep working. Note: the question, the quoted passage, and the answer it came from are sent to your configured model provider; the side thread itself stays in this browser. With the plugin off the entries disappear and stored threads remain on this machine.",
+        "en": "When a sentence in a long answer stops making sense, select it and press the 在侧边提问 chip that appears below: the right sidebar opens a question panel with that passage already quoted, and you only add the question. Brief mode is the default: the conclusion plus at most one sentence, under 60 words; the panel can switch to Explain (under 120 words). It is not an agent — one call to the model you already selected, streamed back in seconds, about exactly that passage. The main thread keeps its answer however many passages you ask about. The chip is this plugin's own overlay, so DSH's selection bar and any other selection plugin keep working. Note: the question, the quoted passage, and the answer it came from are sent to your configured model provider; the side thread itself stays in this browser. With the plugin off the entries disappear and stored threads remain on this machine.",
         "zh": "读到长回答里不懂的一段，选中它，点弹出的小条「在侧边提问」：右侧栏打开一个提问面板，把你选中的那段引用进输入框，你补一句问题即可。它不开一个 agent——只对你当前配置的模型做一次调用，边生成边推回来，几秒钟返回，只讲被你问的那一处。主对话保持原样，问多少次都不会把最初那篇总结顶掉。小条是本插件自己画的，不占 DSH 的选中浮条，所以「引用文本」「收藏」照旧，也不依赖任何其他插件。注意：问题、选中片段、以及它所在那一轮答复会随请求发送给你配置的模型服务商；侧栏问答只存在本机浏览器。关掉插件后入口消失，已存问答仍留在本机。"
       },
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByb2xlPSJpbWciIGFyaWEtbGFiZWw9IlNpZGUgY2hhdCI+CiAgPHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9IiMxMjIwM0EiLz4KICA8cGF0aCBkPSJNMzIgNTRWMzYiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzlGQzJGRiIgc3Ryb2tlLXdpZHRoPSI0IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KICA8cGF0aCBkPSJNMzIgMzZDMzIgMjUgMjEgMjMgMjEgMTQiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzlGQzJGRiIgc3Ryb2tlLXdpZHRoPSI0IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KICA8cGF0aCBkPSJNMzIgMzZDMzIgMjUgNDMgMjMgNDMgMTQiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzZFQThGRiIgc3Ryb2tlLXdpZHRoPSI0IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KICA8Y2lyY2xlIGN4PSIyMSIgY3k9IjEyIiByPSI0LjUiIGZpbGw9IiNFQUYxRkYiLz4KICA8Y2lyY2xlIGN4PSI0MyIgY3k9IjEyIiByPSI0LjUiIGZpbGw9IiM2RUE4RkYiLz4KICA8Y2lyY2xlIGN4PSIzMiIgY3k9IjU0IiByPSI0LjUiIGZpbGw9IiNFQUYxRkYiLz4KPC9zdmc+Cg==",
@@ -150,12 +150,12 @@
       },
       "versions": [
         {
-          "version": "2.0.1",
-          "publishTimestamp": 1795851383,
+          "version": "2.1.0",
+          "publishTimestamp": 1795851865,
           "source": {
             "type": "git",
             "url": "https://github.com/stuPETER12138/dsh-plugins",
-            "commit": "fb9342725f4d7a28fd4074a2bbfaa6fe8c503abf",
+            "commit": "ccfa6878b282d9d144460c80e2d6636be4c25a80",
             "path": "dsh-side-chat"
           }
         }
