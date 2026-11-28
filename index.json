@@ -63,11 +63,11 @@
       "versions": [
         {
           "version": "1.0.0",
-          "publishTimestamp": 1795616607,
+          "publishTimestamp": 1795848156,
           "source": {
             "type": "git",
             "url": "https://github.com/stuPETER12138/dsh-plugins",
-            "commit": "d909c2b76583372fa18aa35fa3d6417b0c75631c",
+            "commit": "a966e377306f83b8e03873e79899b5162b04fb3c",
             "path": "dsh-completion-notify"
           }
         }
@@ -80,8 +80,8 @@
         "zh": "便签墙 Sticky Wall"
       },
       "description": {
-        "en": "A sticky-note wall and a session bookmark index in the left sidebar: capture an idea, pin what matters, and bookmark selected chat text by session. Open a bookmark to expand collapsed process layers, jump back to its exact words, and mark them clearly; archiving a session removes its bookmarks.",
-        "zh": "左侧栏里的便签墙：灵感来的一瞬间就能记下，重要的置顶，以后用搜索找回；在会话里选中文字还能收藏成书签，按会话索引，点书签会展开折叠过程、跳回原文字并醒目标出，会话归档后自动消失。"
+        "en": "Press ⌘/Ctrl + Shift + K anywhere to capture a note without leaving the chat. The sidebar wall is where you find them again: pin, search, edit, and let the browser's own multi-column layout pack notes of any length. Selected chat text can also be bookmarked by session — one click returns to its turn, and archiving the session removes its bookmarks.",
+        "zh": "任何页面上按 ⌘/Ctrl + Shift + K 就能记一条便签，不必离开当前会话；左侧栏的便签墙负责找回、置顶、搜索与编辑，长短不一的便签用浏览器原生多列紧密排列。在会话里选中文字还能收藏成书签，按会话索引，点一下回到那一轮；会话归档后书签自动消失。"
       },
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByb2xlPSJpbWciIGFyaWEtbGFiZWw9IlN0aWNreSBXYWxsIj4KICA8ZGVmcz4KICAgIDxsaW5lYXJHcmFkaWVudCBpZD0icGFwZXIiIHgxPSIxMCIgeTE9IjYiIHgyPSI1NCIgeTI9IjU4IiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCIgc3RvcC1jb2xvcj0iI0Y3RDc3NCIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiNFOUI5NDkiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9ImZvbGQiIHgxPSI0MCIgeTE9IjQ0IiB4Mj0iNTYiIHkyPSI1OCIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiPgogICAgICA8c3RvcCBvZmZzZXQ9IjAiIHN0b3AtY29sb3I9IiNEOEE2MkYiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjQzA4RjFGIi8+CiAgICA8L2xpbmVhckdyYWRpZW50PgogIDwvZGVmcz4KICA8cGF0aCBkPSJNMTQgN2gzMGE5IDkgMCAwIDEgOSA5djIyLjVhOSA5IDAgMCAxLTIuNjM2IDYuMzY0bC04LjUgOC41QTkgOSAwIDAgMSAzNS41IDU2SDE0YTcgNyAwIDAgMS03LTdWMTRhNyA3IDAgMCAxIDctN1oiIGZpbGw9InVybCgjcGFwZXIpIi8+CiAgPHBhdGggZD0iTTQ1LjUgNTQuNVY0NmE3IDcgMCAwIDEgNy03aDguNGE5IDkgMCAwIDEtMS45IDMuMmwtOC4zIDguM2E5IDkgMCAwIDEtNS4yIDRaIiBmaWxsPSJ1cmwoI2ZvbGQpIi8+CiAgPGcgc3Ryb2tlPSIjOEE2NDEwIiBzdHJva2Utd2lkdGg9IjMuMiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBvcGFjaXR5PSIwLjg1Ij4KICAgIDxwYXRoIGQ9Ik0xOCAyMWgyMCIvPgogICAgPHBhdGggZD0iTTE4IDI5aDI0Ii8+CiAgICA8cGF0aCBkPSJNMTggMzdoMTUiLz4KICA8L2c+Cjwvc3ZnPgo=",
       "author": "stuPETER12138",
@@ -104,13 +104,59 @@
       },
       "versions": [
         {
-          "version": "1.4.4",
-          "publishTimestamp": 1795616607,
+          "version": "2.0.0",
+          "publishTimestamp": 1795848156,
           "source": {
             "type": "git",
             "url": "https://github.com/stuPETER12138/dsh-plugins",
-            "commit": "d909c2b76583372fa18aa35fa3d6417b0c75631c",
+            "commit": "a966e377306f83b8e03873e79899b5162b04fb3c",
             "path": "dsh-sticky-wall"
+          }
+        }
+      ]
+    },
+    {
+      "name": "@local/dsh-side-chat",
+      "title": {
+        "en": "Side chat · 侧边对话",
+        "zh": "侧边对话 Side chat"
+      },
+      "description": {
+        "en": "Branch a detour off the current conversation and keep it in the right sidebar. Click 侧边对话 in the Session header: the plugin forks the current Session and opens the fork as a right-sidebar tab with the full composer, streaming, and tool rows, so a side question never rewrites the main thread. Clicking again reveals the same branch instead of forking twice, and closing the tab releases it. The fork is a real Session and appears in the workspace list like any other branch; it costs the Context it inherits from the Session it was branched at. With the plugin off, nothing is forked or shown.",
+        "zh": "把顺路的支线问题分到右侧栏去聊。点会话标题栏的「侧边对话」：插件会从当前会话分叉一个支线会话，并把它作为右侧栏标签页打开——完整输入框、流式输出、工具行都在，主会话不被改写。再点一次会回到同一条支线，不会重复分叉；关掉标签页就释放它。支线是一条真实会话，和别的分叉一样出现在工作区会话列表里，会带上分叉点之前的上下文开销。关掉插件后不再分叉、也不再显示。"
+      },
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByb2xlPSJpbWciIGFyaWEtbGFiZWw9IlNpZGUgY2hhdCI+CiAgPHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9IiMxMjIwM0EiLz4KICA8cGF0aCBkPSJNMzIgNTRWMzYiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzlGQzJGRiIgc3Ryb2tlLXdpZHRoPSI0IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KICA8cGF0aCBkPSJNMzIgMzZDMzIgMjUgMjEgMjMgMjEgMTQiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzlGQzJGRiIgc3Ryb2tlLXdpZHRoPSI0IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KICA8cGF0aCBkPSJNMzIgMzZDMzIgMjUgNDMgMjMgNDMgMTQiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzZFQThGRiIgc3Ryb2tlLXdpZHRoPSI0IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KICA8Y2lyY2xlIGN4PSIyMSIgY3k9IjEyIiByPSI0LjUiIGZpbGw9IiNFQUYxRkYiLz4KICA8Y2lyY2xlIGN4PSI0MyIgY3k9IjEyIiByPSI0LjUiIGZpbGw9IiM2RUE4RkYiLz4KICA8Y2lyY2xlIGN4PSIzMiIgY3k9IjU0IiByPSI0LjUiIGZpbGw9IiNFQUYxRkYiLz4KPC9zdmc+Cg==",
+      "author": "stuPETER12138",
+      "homepage": "https://github.com/stuPETER12138/dsh-plugins/tree/main/dsh-side-chat",
+      "repository": {
+        "url": "https://github.com/stuPETER12138/dsh-plugins",
+        "directory": "dsh-side-chat"
+      },
+      "metadata": {
+        "category": "assistant",
+        "keywords": [
+          "side chat",
+          "side branch",
+          "branch",
+          "fork",
+          "rightbar",
+          "right sidebar",
+          "side conversation",
+          "侧边对话",
+          "分叉",
+          "支线",
+          "右侧栏"
+        ]
+      },
+      "versions": [
+        {
+          "version": "1.0.0",
+          "publishTimestamp": 1795848156,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/stuPETER12138/dsh-plugins",
+            "commit": "a966e377306f83b8e03873e79899b5162b04fb3c",
+            "path": "dsh-side-chat"
           }
         }
       ]
@@ -122,8 +168,8 @@
         "zh": "用量与资源 Usage & Resources"
       },
       "description": {
-        "en": "Token usage and cost, DSH's CPU, memory and disk footprint, and cleanup of archived session logs.",
-        "zh": "统计本机 Token 消耗与成本、DSH 的 CPU / 内存 / 磁盘占用，并清理已归档的旧会话日志。"
+        "en": "Reads the session projections DSH already persists, so token usage, estimated cost, this machine's DSH load and disk footprint, and reclaimable archived logs open at once.",
+        "zh": "复用 DSH 已经持久化的会话投影，秒开统计 Token 消耗与估算成本、本机 DSH 的 CPU / 内存 / 磁盘占用，并可清理已归档的旧会话日志。"
       },
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ij4KICA8ZGVmcz4KICAgIDxsaW5lYXJHcmFkaWVudCBpZD0idXMtYmciIHgxPSIwIiB5MT0iMCIgeDI9IjEiIHkyPSIxIj4KICAgICAgPHN0b3Agb2Zmc2V0PSIwIiBzdG9wLWNvbG9yPSIjMUY2RkVCIi8+CiAgICAgIDxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzEyM0E3QSIvPgogICAgPC9saW5lYXJHcmFkaWVudD4KICAgIDxsaW5lYXJHcmFkaWVudCBpZD0idXMtYmFyIiB4MT0iMCIgeTE9IjEiIHgyPSIwIiB5Mj0iMCI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCIgc3RvcC1jb2xvcj0iIzhGRTNDMCIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiNFOEZCRjIiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CiAgPC9kZWZzPgogIDxyZWN0IHg9IjIiIHk9IjIiIHdpZHRoPSI2MCIgaGVpZ2h0PSI2MCIgcng9IjE1IiBmaWxsPSJ1cmwoI3VzLWJnKSIvPgogIDxwYXRoIGQ9Ik0xNCA0NmgzNiIgc3Ryb2tlPSIjQkZEOEZGIiBzdHJva2Utd2lkdGg9IjIuNCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBvcGFjaXR5PSIwLjU1Ii8+CiAgPHJlY3QgeD0iMTUuNSIgeT0iMzIiIHdpZHRoPSI3IiBoZWlnaHQ9IjEzIiByeD0iMiIgZmlsbD0idXJsKCN1cy1iYXIpIiBvcGFjaXR5PSIwLjc1Ii8+CiAgPHJlY3QgeD0iMjYiIHk9IjI1IiB3aWR0aD0iNyIgaGVpZ2h0PSIyMCIgcng9IjIiIGZpbGw9InVybCgjdXMtYmFyKSIgb3BhY2l0eT0iMC45Ii8+CiAgPHJlY3QgeD0iMzYuNSIgeT0iMTkiIHdpZHRoPSI3IiBoZWlnaHQ9IjI2IiByeD0iMiIgZmlsbD0idXJsKCN1cy1iYXIpIi8+CiAgPHBhdGggZD0iTTE1IDI3LjUgMjQgMjIuNSAzMiAyNSA0NyAxMy41IiBmaWxsPSJub25lIiBzdHJva2U9IiNGRkQxNjYiIHN0cm9rZS13aWR0aD0iMi42IiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz4KICA8Y2lyY2xlIGN4PSI0NyIgY3k9IjEzLjUiIHI9IjMiIGZpbGw9IiNGRkQxNjYiLz4KICA8cGF0aCBkPSJNMTQuNSA1MC41YzguNS0yLjYgMjYtMi42IDM1IDAiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI0JGRDhGRiIgc3Ryb2tlLXdpZHRoPSIyLjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgb3BhY2l0eT0iMC40Ii8+Cjwvc3ZnPgo=",
       "author": "stuPETER12138",
@@ -155,12 +201,12 @@
       },
       "versions": [
         {
-          "version": "3.0.0",
-          "publishTimestamp": 1795616607,
+          "version": "4.0.0",
+          "publishTimestamp": 1795848156,
           "source": {
             "type": "git",
             "url": "https://github.com/stuPETER12138/dsh-plugins",
-            "commit": "d909c2b76583372fa18aa35fa3d6417b0c75631c",
+            "commit": "a966e377306f83b8e03873e79899b5162b04fb3c",
             "path": "dsh-usage-stats"
           }
         }
