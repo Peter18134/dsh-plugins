@@ -150,12 +150,12 @@
       },
       "versions": [
         {
-          "version": "2.0.0",
-          "publishTimestamp": 1795851083,
+          "version": "2.0.1",
+          "publishTimestamp": 1795851383,
           "source": {
             "type": "git",
             "url": "https://github.com/stuPETER12138/dsh-plugins",
-            "commit": "a8ec3edb2d0d874d8d1be6b00dbe6fbd4aa5dbb1",
+            "commit": "fb9342725f4d7a28fd4074a2bbfaa6fe8c503abf",
             "path": "dsh-side-chat"
           }
         }
