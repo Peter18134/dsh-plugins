@@ -63,11 +63,11 @@
       "versions": [
         {
           "version": "1.0.0",
-          "publishTimestamp": 1795848156,
+          "publishTimestamp": 1795849308,
           "source": {
             "type": "git",
             "url": "https://github.com/stuPETER12138/dsh-plugins",
-            "commit": "a966e377306f83b8e03873e79899b5162b04fb3c",
+            "commit": "c30c842884fd6793fc3b9b5f41eccf8564cbce84",
             "path": "dsh-completion-notify"
           }
         }
@@ -105,11 +105,11 @@
       "versions": [
         {
           "version": "2.0.0",
-          "publishTimestamp": 1795848156,
+          "publishTimestamp": 1795849308,
           "source": {
             "type": "git",
             "url": "https://github.com/stuPETER12138/dsh-plugins",
-            "commit": "a966e377306f83b8e03873e79899b5162b04fb3c",
+            "commit": "c30c842884fd6793fc3b9b5f41eccf8564cbce84",
             "path": "dsh-sticky-wall"
           }
         }
@@ -122,8 +122,8 @@
         "zh": "侧边对话 Side chat"
       },
       "description": {
-        "en": "Branch a detour off the current conversation and keep it in the right sidebar. Click 侧边对话 in the Session header: the plugin forks the current Session and opens the fork as a right-sidebar tab with the full composer, streaming, and tool rows, so a side question never rewrites the main thread. Clicking again reveals the same branch instead of forking twice, and closing the tab releases it. The fork is a real Session and appears in the workspace list like any other branch; it costs the Context it inherits from the Session it was branched at. With the plugin off, nothing is forked or shown.",
-        "zh": "把顺路的支线问题分到右侧栏去聊。点会话标题栏的「侧边对话」：插件会从当前会话分叉一个支线会话，并把它作为右侧栏标签页打开——完整输入框、流式输出、工具行都在，主会话不被改写。再点一次会回到同一条支线，不会重复分叉；关掉标签页就释放它。支线是一条真实会话，和别的分叉一样出现在工作区会话列表里，会带上分叉点之前的上下文开销。关掉插件后不再分叉、也不再显示。"
+        "en": "Keep detours out of the main thread. When a sentence in a long answer stops making sense, select it and press 侧边追问 under that answer: the plugin forks the current Session, opens the branch in the right sidebar, and pre-fills the branch's composer with the selected passage as a quote, so you only add the question. However many passages you ask about, the original answer stays where it was. The Session header's 侧边对话 utility opens the same branch directly. The branch is a real Session that inherits the context up to the fork point (so each side turn carries that cost); pressing again returns to the same branch, and closing the tab releases it. With the plugin off, nothing is forked or shown.",
+        "zh": "把顺路的支线疑问分到右侧栏，主对话保持原样。读到长回答里不懂的一段时：选中它，点该条答复下方的「侧边追问」——插件从当前会话分叉一条支线、在右侧栏打开，并把选中的那段作为引用预填进支线的输入框，你只补一个问题就行。不管追问多少次，主对话里最初那段总结都不会被顶掉。也可以直接点会话标题栏的「侧边对话」进入。支线是一条真实会话，会继承分叉点之前的上下文（因此每轮都有相应的 Token 成本）；再点一次回到同一条支线，关掉标签页即释放。关掉插件后不再分叉、也不再显示。"
       },
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByb2xlPSJpbWciIGFyaWEtbGFiZWw9IlNpZGUgY2hhdCI+CiAgPHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9IiMxMjIwM0EiLz4KICA8cGF0aCBkPSJNMzIgNTRWMzYiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzlGQzJGRiIgc3Ryb2tlLXdpZHRoPSI0IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KICA8cGF0aCBkPSJNMzIgMzZDMzIgMjUgMjEgMjMgMjEgMTQiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzlGQzJGRiIgc3Ryb2tlLXdpZHRoPSI0IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KICA8cGF0aCBkPSJNMzIgMzZDMzIgMjUgNDMgMjMgNDMgMTQiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzZFQThGRiIgc3Ryb2tlLXdpZHRoPSI0IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KICA8Y2lyY2xlIGN4PSIyMSIgY3k9IjEyIiByPSI0LjUiIGZpbGw9IiNFQUYxRkYiLz4KICA8Y2lyY2xlIGN4PSI0MyIgY3k9IjEyIiByPSI0LjUiIGZpbGw9IiM2RUE4RkYiLz4KICA8Y2lyY2xlIGN4PSIzMiIgY3k9IjU0IiByPSI0LjUiIGZpbGw9IiNFQUYxRkYiLz4KPC9zdmc+Cg==",
       "author": "stuPETER12138",
@@ -150,12 +150,12 @@
       },
       "versions": [
         {
-          "version": "1.0.0",
-          "publishTimestamp": 1795848156,
+          "version": "1.1.0",
+          "publishTimestamp": 1795849308,
           "source": {
             "type": "git",
             "url": "https://github.com/stuPETER12138/dsh-plugins",
-            "commit": "a966e377306f83b8e03873e79899b5162b04fb3c",
+            "commit": "c30c842884fd6793fc3b9b5f41eccf8564cbce84",
             "path": "dsh-side-chat"
           }
         }
@@ -202,11 +202,11 @@
       "versions": [
         {
           "version": "4.0.0",
-          "publishTimestamp": 1795848156,
+          "publishTimestamp": 1795849308,
           "source": {
             "type": "git",
             "url": "https://github.com/stuPETER12138/dsh-plugins",
-            "commit": "a966e377306f83b8e03873e79899b5162b04fb3c",
+            "commit": "c30c842884fd6793fc3b9b5f41eccf8564cbce84",
             "path": "dsh-usage-stats"
           }
         }
