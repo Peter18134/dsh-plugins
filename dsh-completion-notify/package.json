@@ -1,8 +1,8 @@
 {
   "name": "@local/dsh-completion-notify",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
-  "description": "OS notifications from the DSH host process when a Session finishes its task or blocks on your approval or answer: one switch under Settings -> General, every notification titled with its Session, and delivery keeps working while the page is covered or closed.",
+  "description": "OS notifications from the DSH host process when a Session finishes, errors, waits for your approval or answer, or a background job settles: per-category switches, quiet hours, an approval reminder, a burst digest, a self-test that reports real delivery latency, and a short history — one row under Settings -> General.",
   "type": "module",
   "main": "index.js",
   "license": "MIT",
@@ -22,17 +22,23 @@
     "notification",
     "toast",
     "session",
-    "approval"
+    "approval",
+    "quiet-hours",
+    "reminder"
   ],
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
+    "./core": "./core.js",
+    "./deliver": "./deliver.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
     "./package.json": "./package.json"
   },
   "files": [
     "index.js",
+    "core.js",
+    "deliver.js",
     "client.js",
     "cordis.patch.yml",
     "locale/*.json",

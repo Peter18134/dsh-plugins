@@ -1,136 +1,165 @@
 # 任务完成与等待确认通知 · Completion Notify
 
-> 包名 `@local/dsh-completion-notify` · 版本 1.0.0 · 已在 DSH Desktop 0.2.2-rc.1 上实测启用
+> 包名 `@local/dsh-completion-notify` · 版本 2.0.0 · 已在 DSH Desktop 0.2.2-rc.5 上实测
 
-会话**跑完任务**、**执行出错或中断**，或者**卡在等你授权 / 回答**时，由 DSH 主进程弹出**操作系统通知**，标题写明是哪个会话。页面被覆盖、最小化，甚至关掉，都不影响提醒；而你正盯着这个会话看时，完成类通知不会打扰。
+会话**跑完任务**、**出错或中断**，**卡在等你授权 / 回答**，或**后台任务结束**时，由 DSH 主进程弹出系统通知。页面被覆盖、最小化，甚至关掉，都不影响提醒；而你正盯着这个会话看时，完成类通知不会打扰。
+
+2.0 是一次从第一性原理重写：检测、判断、投递、偏好四层各归其位，Windows 上改用**常驻通知助手**，单条通知从约 600 ms 降到约 10 ms。
 
 ## 为什么由主进程发通知
 
-Electron 渲染进程里的 `Notification` 在页面被隐藏、被遮挡或窗口关闭时会直接丢失——而这恰好是最需要提醒的时刻。所以检测和发送都放在 Host：它订阅 Session 日志，再用一个隐藏的系统进程发通知；浏览器半边只负责画设置行和上报焦点。这样即使页面完全不可见，提醒依然可靠。
+Electron 渲染进程里的 `Notification` 在页面被隐藏、被遮挡或窗口关闭时会直接丢失 —— 而这恰好是最需要提醒的时刻。所以检测和发送都在 Host：它订阅会话事件、自己决定该不该响，再用一个系统进程发通知；浏览器半边只负责画设置行和上报焦点。即使页面完全不可见，提醒依然可靠。
 
-## 功能
+## 提醒哪些时刻
 
-### 提醒哪些时刻
-
-| Session 事件 | 通知标题 | 正文 |
+| 事件 | 通知标题 | 类别 |
 | --- | --- | --- |
-| `turn/end`，`reason.kind = completed` | 「会话名」任务完成 | 回复结束，回到 DSH 查看。 |
-| `turn/end`，`reason.kind = error` | 「会话名」任务出错 | 本轮执行出错，回到 DSH 查看。 |
-| `turn/end`，其他原因 | 「会话名」任务中断 | 本轮结束（`<原因>`）。 |
-| `approval/asked` | 「会话名」等你授权 | `<工具名>` 请求权限，回到 DSH 处理。 |
-| `user-questions/request` | 「会话名」等你回答 | 有提问等你回答，回到 DSH 处理。 |
+| `turn/end`，`reason.kind = completed` | 「会话名」任务完成 | 任务完成 |
+| `turn/end`，`reason.kind = error` | 「会话名」任务出错（正文带错误首行） | 出错与中断 |
+| `turn/end`，`reason.kind = aborted` | 「会话名」已取消（正文写谁取消的） | 出错与中断 |
+| `turn/end`，`reason.kind = blocked` | 「会话名」本轮被拦截 | 出错与中断 |
+| `turn/end`，`reason.kind = max-tokens` | 「会话名」触及输出上限 | 出错与中断 |
+| `approval/asked` | 「会话名」等你授权（正文带工具名与原因） | 等你处理 |
+| `user-questions/request` | 「会话名」等你回答（正文带问题首句） | 等你处理 |
+| `job/settled` | 「会话名」后台任务完成 / 失败 | 后台任务 |
+| `turn/end`（子会话） | 「会话名」子智能体结束 | 子智能体（默认关） |
 
-### 行为要点
+「类别」就是设置行里的五个开关，一一对应上表。
 
-- **Host 侧投递**：通知由 DSH 主进程发送，不依赖页面状态，所以页面被覆盖、切到别的应用、最小化都能收到。
-- **标题带会话名**：取会话的持久标题；没有标题时退回工作目录名，再退回会话 id 后 6 位。超过 18 个字符截断并补 `…`。
-- **不打扰正在看的会话**：浏览器页面持续上报「可见 / 前台 / 当前会话」，Host 只有在「页面可见 + 窗口在前台 + 正是刚结束的这个会话 + 上报不超过 90 秒」时才跳过完成 / 出错 / 中断通知。
-- **授权与提问始终提醒**：这两类事件需要你操作，即使页面前台可见也会发；`user-questions/request` 只做观察，不会拦截问题本身。
-- **子会话不打扰**：`origin: subagent` 的会话结束不通知。
-- **一个开关 + 测试按钮**：「设置 → 通用设置」里一行，开启时行内提供「发送测试通知」。
-- **串行与去重**：同一时刻只跑一个通知进程，多个会话同时结束不会起一堆 PowerShell；10 秒内相同标题只弹一次。
-- **失败只降级**：通知进程报错只写日志，绝不影响对话或 Host。
+## 行为要点
+
+- **Host 侧投递**：通知由 DSH 主进程发送，页面被覆盖、切到别的应用、最小化都能收到；关掉 DSH 后不再提醒。
+- **不打扰正在看的会话**：页面持续上报「是否可见 / 是否在前台 / 当前是哪个会话」，只有在「可见 + 前台 + 正是刚结束的这个会话 + 上报不超过 150 秒」时才跳过完成类通知。**授权与提问永远不跳过** —— 它们需要你动手。
+- **静音时段**：窗口内只保留「等你处理」，并且不发声（`<audio silent>`），其余类别直接不发。
+- **授权提醒**：等你授权的通知发出后 3 分钟仍未处理，会再发一条并**替换**原来那条（不会堆两条）；你处理掉（`approval/decided`）或本轮结束会取消提醒。
+- **突发合并**：4 秒内多个会话完成时，只留一条通知，标题变成「3 个会话已完成」，正文列出会话名。
+- **去重按（会话 + 类别）**：同一会话同类事件 15 秒内只响一次 —— 所以「完成」紧接「等你授权」不会互相吞掉（1.0 的按标题去重会吞）。
+- **窗口替换**：同一会话的同一条通知会就地更新，不会在通知中心叠一串（Windows 的 `Tag`/`Group` 语义）。
+- **短标题**：优先会话标题，其次工作目录名，最后会话 id 后 6 位；按显示宽度截断（中文按 2 列算），同一批里重名会自动加序号。
+- **失败只降级**：通知进程报错只写日志并显示在设置行的健康状态里，绝不影响对话或 Host。
 
 ## 使用
 
 1. 打开 **设置 → 通用设置**，找到「任务完成与等待确认通知」一行；右侧开关默认开启。
-2. 开关打开后，行内出现「发送测试通知」；点它立刻弹一条示例通知，用来确认系统通知通道可用。
+2. 开关打开后行内有 **发送测试通知** 与 **更多设置**：
+   - **测试通知** 会真的发一条，并在行内显示这次投递的毫秒数或失败原因；
+   - **更多设置** 展开五个类别开关、静音时段、**投递健康**（通道模式 / 系统通知是否被关闭 / 最近一次耗时）与**最近 10 条通知**（发了什么、为什么没发）。
 3. 之后正常使用 DSH：切到别的窗口或把 DSH 最小化，会话结束、请求授权时会收到系统通知。
-4. 通知是纯文本，带标题和正文，没有按钮；点击通知只会把 DSH 窗口带到前台。
 
 通知长这样（示例）：
 
 ```text
 「优化安装文档」任务完成
-回复结束，回到 DSH 查看。
+用时 3 分 12 秒，回到 DSH 查看。
 ```
 
-设置行的标题随界面语言变化：中文界面是「任务完成与等待确认通知」，英文界面是「Notify on completion and approval requests」。
+设置行的标题随界面语言变化：中文界面是「任务完成与等待确认通知」，英文界面是「Notify on completion and approval requests」。通知正文也跟随界面语言。
+
+## 性能
+
+2.0 的投递层是本机实测后选的方案（Windows 11，同一台机器）：
+
+| 方案 | 单条耗时 | 常驻内存 |
+| --- | --- | --- |
+| 1.0：每条通知冷启动 `powershell.exe` + `Add-Type` 编译 P/Invoke | **约 613 ms** | 峰值约 70 MB，每次退出 |
+| 2.0：常驻通知助手，NDJSON 走 stdin/stdout | 首条约 520–600 ms，之后 **约 8–10 ms** | 约 65 MB，**空闲 3 分钟后自动退出** |
+
+具体做法：把 WinRT toast 类型加载一次，之后每条通知只是一行 JSON；不再需要 1.0 里那段 `Add-Type`（实测桌面端的 Start 菜单快捷方式已注册 AUMID，运行期再声明一次是纯浪费，占 36% 时间）。
+
+宿主侧的开销同样有边界：唯一的事件订阅在第一个比较就丢弃无关事件（实测 5000 条无关会话事件约 5 ms），所有缓存都有上限（标签 64、起始时间 64、去重表 64、待处理授权 32、历史 20、客户端 8），空闲时不残留定时器。
 
 ## 安装
 
 完整的安装、升级与卸载步骤见 [docs/INSTALL.md](../docs/INSTALL.md)；**每个插件单独安装**。本插件常用：
 
-1. **方式 B：从本地文件夹安装（桌面端推荐、可离线）**：DSH Desktop 左侧栏「插件」→ 右上角「添加插件」→ 填本插件文件夹的**绝对路径**（本机为 `D:\github\dsh-plugins\dsh-completion-notify`）→「安装」→「立即启用」。
+1. **方式 B：从本地文件夹安装（桌面端推荐、可离线）**：DSH Desktop 左侧栏「插件」→ 右上角「添加插件」→ 填本插件文件夹的**绝对路径** →「安装」→「立即启用」。
 2. **方式 A：从插件索引安装**：插件页「发现」标签 →「添加索引源」→ 填 `https://raw.githubusercontent.com/stuPETER12138/dsh-plugins/main/index.json` → 找到本插件 →「安装」→「立即启用」。索引方式**需要本机能访问 GitHub**。
-3. **方式 D：命令行（`dsh` CLI profile）**：`dsh plugin --profile <profile> add "link:<本插件绝对路径>"`。DSH 0.2.2 会自动把它写进该 profile 的 `dsh.profile.bundles`，重启 profile 后生效；Desktop 的 `desktop` profile 请用方式 A / B，不要从外部 CLI 改。
+3. **方式 D：命令行（`dsh` CLI profile）**：`dsh plugin --profile <profile> add "link:<本插件绝对路径>"`，DSH 0.2.2 会自动把它写进该 profile 的 `dsh.profile.bundles`，重启 profile 后生效；Desktop 的 `desktop` profile 请用方式 A / B。
 
 也可以直接让 DSH 里的 Agent 安装（方式 C），效果与方式 B 相同。
 
-安装时必须注意：
-
-- 路径必须是**绝对路径**，相对路径（包括 `~`）不会被接受；
-- **每个插件独立安装**，插件之间没有依赖；
-- 桌面端使用的是 desktop profile，请走**插件页**安装，不要手改 profile 文件。
-
-其他插件与仓库总览见[根 README](../README.md)。
+替换已安装的版本后，**Host 半要重启 DSH Desktop 才会加载新的 JS 代际**；浏览器半刷新页面即可。
 
 ## 验证生效
 
-- 插件页里本插件显示为已启用，没有「不可用」标记；
-- 「设置 → 通用设置」能看到「任务完成与等待确认通知」一行和右侧开关；
-- 点「发送测试通知」，系统右下角应出现「「示例会话」任务完成」通知（看不到就检查系统通知设置与专注助手）；
-- 新建一个会话跑一轮，切到别的窗口，结束后应收到「「会话名」任务完成」。
+1. 插件页里本插件显示为已启用，没有「不可用」标记。
+2. 「设置 → 通用设置」能看到「任务完成与等待确认通知」一行和右侧开关。
+3. 点「发送测试通知」，系统右下角出现「「示例会话」任务完成」，并在行内显示耗时（首次约 600 ms，之后约 10 ms）。
+4. 展开「更多设置」：健康行显示「常驻就绪 / 系统通知已开启」，最近通知里出现刚才那条。
+5. 新建一个会话跑一轮，切到别的窗口，结束后收到「「会话名」任务完成」；再在 DSH 里点授权按钮前切走，会收到「等你授权」。
 
-## 兼容性
+## 排错
 
-- **实测环境**：DSH Desktop 0.2.2-rc.1、Windows 11、Node 24.21.0 / pnpm 11.28.5；插件在本机已启用。
-- **用到的扩展点**：Host 侧 `ctx.on('session/event')`、`ctx.on('user-questions/request')`、`ctx.webServer.register` 与 `inject = ['webServer']`；浏览器侧 `slots`（`settings.general.item`、`shell.overlay`）与 `locale`，均为 DSH 0.2.x 的公开机制。
-- **平台差异**：代码按平台选择通知命令——Windows 用 `powershell.exe` + WinRT toast，macOS 用 `osascript`（带 Glass 提示音），Linux 用 `notify-send`；其他平台静默跳过。只有 Windows 11 经过实测，macOS / Linux 分支未在本仓库验证。
-- **版本差异**：依赖 0.2.x 的客户端模块格式（`window.__ModuleLoader__`）与席位名，其他 DSH 版本未测试。
+| 现象 | 先看哪里 |
+| --- | --- |
+| 完全不弹 | 设置行健康状态：**不可用** 表示 PowerShell 通道没起来（看「最近错误」）；**Windows 里关闭了 DSH 的通知** 表示系统层面关掉了（Windows 设置 → 通知 → DeepSeek Harness） |
+| 只在通知中心、不弹横幅 | 系统开了专注助手 / 勿扰，或被全屏应用占用；这是操作系统行为 |
+| 正在看的会话也弹 | 窗口失焦、页面隐藏，或超过 150 秒没有上报焦点，Host 按「没在看」处理 |
+| 不响了 | 检查主开关、对应类别开关、静音时段三处；最近通知列表会写「未发送（原因）」 |
+| 首次通知慢半秒 | 通知助手冷启动一次（约 0.6 秒），之后常驻；空闲 3 分钟后它退出，下次再付一次冷启动 |
 
 ## 数据与隐私
 
-- **localStorage 键**：`dsh.completion-notify.v1`，内容形如 `{"enabled":true}`，只表示开关状态；仅存在当前浏览器。
-- **旧数据兼容**：旧版本的双开关形状 `{ "completes": …, "waiting": … }` 仍能读取——两项都为 `false` 才视为关闭；下一次切换开关时会改写成新形状。
-- **上报内容**：只有四项——开关（`enabled`）、页面是否可见（`visible`）、窗口是否在前台（`focused`）、当前会话 id（`main`），通过查询参数发给本机 Host。
-- **不联网**：只向本机 DSH Host 发同源的 `POST /completion-notify/state`（焦点 / 可见性上报）与 `POST /completion-notify/test`（测试通知），没有第三方请求，没有遥测。
-- **不写文件**：不落日志文件、不建数据库，失败信息只通过 `ctx.logger` 输出。窗口焦点、可见性、当前会话 id 只存在于 Host 内存，超过 90 秒视为过期。
-- **会进入系统通知中心的信息**：会话标题（或目录名 / 短 id）、工具名和固定的提示文案；它们会留在操作系统的通知历史里，请按系统设置管理。
+- **偏好文件**：`$DSH_HOME/cache/dsh-completion-notify/prefs.json`（默认 `C:\Users\<你>\.dsh\cache\...`）。只存开关、类别、静音时段、提醒分钟数；原子写入，写失败时插件继续用内存里的设置并在行内提示。
+- **迁移**：从 1.0 升级时，浏览器 `localStorage` 里的旧键 `dsh.completion-notify.v1`（含双开关老形状）会被读取一次、转成新模型写入偏好文件，然后删除旧键。
+- **上报内容**：只有四项 —— 页面是否可见、窗口是否在前台、当前会话 id、界面语言，通过同源 `POST /completion-notify` 发到本机 Host。
+- **不联网**：没有第三方请求，没有遥测。
+- **不读会话日志**：只用会话事件的元数据（结束原因、工具名、作业名、会话标题的内存快照），不折叠、不解析日志，不保存对话内容。
+- **会进入系统通知中心的信息**：会话标题（或目录名 / 短 id）、工具名、问题首句、作业名和固定文案；它们会留在操作系统的通知历史里，请按系统设置管理。
+- **最近通知**只存在 Host 内存（最多 20 条），重启即清空。
 
 ## 文件结构
 
 | 文件 | 作用 |
 | --- | --- |
-| `package.json` | bundle 声明：`dsh.bundle.patch`、`dsh.client.platform = web`、`immediately: true` 与所依赖的前端包 |
+| `package.json` | bundle 声明：`dsh.bundle.patch`、`dsh.client.platform = web` 与所依赖的前端包 |
 | `cordis.patch.yml` | 向 Loader 插入一行 `completion-notify` 插件行 |
-| `index.js` | Host 半侧：监听 Session 事件、生成并排队通知、按平台调用系统通知，并注册两条 loopback 路由 |
-| `client.js` | 浏览器半侧：设置行（开关 + 测试）、焦点与可见性上报 |
+| `index.js` | Host 接线层：一个订阅、一个路由、偏好读写、状态表、投递调度 |
+| `core.js` | 纯决策核心：分类、偏好归一化与迁移、决策顺序、标签宽度、通知文案 |
+| `deliver.js` | 投递通道：Windows 常驻助手（NDJSON）+ macOS `osascript` / Linux `notify-send` |
+| `client.js` | 浏览器半：设置行与展开面板、焦点与可见性上报 |
 | `locale/zh.json`、`locale/en.json` | 插件管理页显示的标题与描述 |
 | `icon.svg` | 插件图标 |
-| `README.md` | 本文档 |
+| `test/core.test.mjs` | 纯函数测试（分类、偏好、静音时段、决策顺序、标签、文案） |
+| `test/host.test.mjs` | 接线测试（事件→投递、路由与回环校验、偏好落盘、5000 条事件的耗时门槛） |
 
 ## 工作原理
 
-1. **事件进来先过滤**：`session/event` 回调第一行比较 `event.type`，只有 `turn/end`、`approval/asked` 才继续；`origin: subagent` 的会话直接返回。
-2. **算短标签**：会话标题按 session id 缓存（上限 64 条，满了清空），避免每轮都去折叠会话日志。
-3. **入队**：`enqueue` 检查开关、清理过期去重记录，同一标题 10 秒内只进队一次。
-4. **串行发送**：一个 drain 循环逐条执行，同一时刻只有一个通知进程。Windows 上以 `-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand` 启动 PowerShell，脚本先调用 `SetCurrentProcessExplicitAppUserModelID` 认领 `electron.app.DeepSeek Harness`，再用 WinRT 弹 toast；进程 8 秒未结束会被杀掉。
-5. **浏览器上报**：`shell.overlay` 里的焦点上报组件在 `focus` / `blur` / `visibilitychange` 时立即上报，并每 30 秒心跳一次；当前会话 id 从 `useSessions` 快照里 `retainedBy.mainView > 0` 的那一项取。
-6. **状态路由**：`POST /completion-notify/state?enabled=1&visible=1&focused=0&main=<id>` 用查询参数传值，Host 不做 JSON 解析；不带参数 `GET` 可回读当前状态。`POST /completion-notify/test` 会用一个临时强制开启的状态发一条示例。
-7. **兜底**：Host 初始状态是「已开启 + 页面可见 + 前台」，因此浏览器尚未上报过任何状态时仍会提醒；拿不到当前会话 id 时按「没在看」处理。
+1. **一个订阅**：`ctx.on('session/event')` 收到所有会话的所有事件，第一个 `switch` 就把 60 多种无关事件丢掉；`turn/start` 只用来记开始时间，`turn/end` / `approval/*` / `job/settled` 才可能成事实。
+2. **一个瀑布观察者**：`user-questions/request` 只能观察，必须把问题交给下一个回答者（`return next()`），否则会吞掉提问卡片。
+3. **纯决策**：`core.plan()` 按固定顺序判断 —— 开关 → 类别 → 静音时段 → 你是否在看 → 去重 → 突发合并。每条跳过都会写进最近通知，带原因。
+4. **投递**：`deliver.show()` 交给平台通道；Windows 上是常驻 PowerShell 助手，脚本只做三件事：把 base64 文本还原、拼 Toast XML、`Show`。同名 `Tag`/`Group` 会让新通知替换旧的。
+5. **偏好**：唯一真相是 Host 上的 `prefs.json`；设置行读到的是快照，改一次发一次 `prefs.set`，宿主递增 `revision` 后原子落盘。
+6. **焦点**：页面在 `focus` / `blur` / `visibilitychange` / 会话切换时立刻上报，另加 60 秒心跳；`pagehide` 时用 `sendBeacon` 说再见。Host 为每个页面单独记状态并做 150 秒过期，多标签页不会互相覆盖。
 
-## 卸载与数据清理
+## 卸载
 
-1. 在插件页卸载本插件（或按 [INSTALL.md](../docs/INSTALL.md) 的 CLI 方式移除 `@local/dsh-completion-notify`）。
-2. 如需清除开关记录，在 DSH 开发者工具里执行：
+1. 在插件页卸载本插件（或按 [docs/INSTALL.md](../docs/INSTALL.md) 的 CLI 方式移除 `@local/dsh-completion-notify`）。
+2. 如需清除偏好，删除 `$DSH_HOME/cache/dsh-completion-notify/`；旧版残留的浏览器键可在开发者工具里执行：
 
    ```js
    localStorage.removeItem('dsh.completion-notify.v1')
    ```
 
-3. 插件不创建任何本机文件、数据库或服务端数据，卸载后没有其他残留。
+3. 插件不建数据库、不写其它文件；卸载后没有其他残留。
+
+## 兼容性
+
+- **实测环境**：DSH Desktop `0.2.2-rc.5`、Windows 11、Node 24.21.0 / pnpm 11.28.5。
+- **用到的扩展点**：Host 侧 `ctx.on('session/event')`、`ctx.on('user-questions/request')`、`ctx.webServer.register`、`ctx.get('sessionTitle')`、`ctx.effect` 与 `inject = ['webServer']`；浏览器侧 `slots`（`settings.general.item`、`shell.overlay`）与 `locale`。
+- **平台差异**：Windows 走常驻助手（实测）；macOS 用 `osascript`（带 Glass 提示音）、Linux 用 `notify-send`，两者都是一次性进程且忽略静音标志，未在本仓库验证。
+- **版本差异**：依赖 0.2.x 的客户端模块格式（`window.__ModuleLoader__`）与席位名；更低版本缺少 `settings.general.item` 等插槽。
 
 ## 已知限制
 
 - 通知由 DSH 主进程发出，**退出 DSH 后不会再提醒**。
-- Windows toast 依赖已注册的 AppUserModelID（代码内固定为 `electron.app.DeepSeek Harness`）；换成其他 DSH 发行版可能需要改这个常量，本仓库不改代码。
-- toast 是纯文本，没有按钮，也不能点击跳到具体会话；点击只会把 DSH 带到前台。
-- 系统的专注助手 / 勿扰模式，或系统设置里关闭 DSH 通知，都会拦截横幅——这是操作系统行为。
-- 10 秒去重按标题进行：两个会话短名恰好相同时，可能在窗口期内互相吞掉提醒。
-- 「正在看」的判定依赖浏览器上报；页面隐藏、窗口失焦或上报超过 90 秒时按「没在看」处理，因此在你看同一会话时仍可能收到完成通知。
-- 授权 / 提问通知不受「正在看」抑制，这是有意的设计：它们需要你操作。
-- macOS 固定使用 Glass 提示音；Linux 的 `notify-send` 是否显示取决于桌面环境。
+- 点击通知只能把 DSH 带到前台，不能跳到具体会话：Windows 需要注册协议或激活器，超出「零依赖、只扩展公开插槽」的边界。
+- 不读取专注助手 / 勿扰状态来做自动静默（注册表形态随系统 build 变化，误判的代价是漏通知）；只在健康行如实显示系统通知是否被关闭。
+- Windows toast 依赖已注册的 AppUserModelID（`electron.app.DeepSeek Harness`，由桌面端 Start 菜单快捷方式注册）；换其它 DSH 发行版可能需要改 `deliver.js` 顶部的常量。
+- 不通知「定时任务已触发」：DSH 没有公开的触发事件，只在任务实际跑完后由 `turn/end` 提醒。
+- macOS / Linux 没有常驻助手，每条通知仍是一次进程启动（毫秒级）；静音标志只在 Windows 生效。
+- 常驻助手在 Windows 上约占 65 MB 私有内存，空闲 3 分钟自动退出；如果机器极紧，可把 `deliver.js` 的 `IDLE_MS` 调小。
+- 同一标题的两个会话在 4 秒合并窗口内会显示为「N 个会话已完成」，正文最多列 4 个会话名。
 
 ## 许可证
 

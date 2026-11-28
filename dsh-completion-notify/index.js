@@ -1,315 +1,745 @@
 /**
  * Host half of the Completion Notify bundle.
  *
- * Everything that matters happens here: the browser cannot be trusted to report
- * a finished turn (it may be hidden, occluded, or closed), and an Electron
- * renderer's `Notification` is dropped in exactly those states. So the Host
- * subscribes to the Session log and spawns a hidden OS notifier process:
+ * The host is the only half that can be trusted to notice a finished turn: the
+ * page may be hidden, occluded, or closed, which is exactly when a notification
+ * matters. So detection, the decision, and OS delivery all live here; the
+ * browser half only draws the settings row and reports which Session the user
+ * is looking at.
  *
- *   turn/end (completed) → 「会话名」任务完成
- *   turn/end (error)     → 「会话名」任务出错
- *   turn/end (other)     → 「会话名」任务中断
- *   approval/asked       → 「会话名」等你授权
- *   user-questions/request → 「会话名」等你回答 (observation only)
+ * This module is the wiring layer and deliberately holds no rules of its own:
+ *  - `./core.js`        — pure classification, preferences, decisions, copy;
+ *  - `./deliver.js`     — the platform channel (Windows keeps a warm helper);
+ *  - `./client.js`      — the settings row and the focus reporter.
  *
- * Windows toasts come from `powershell.exe` with the shell's registered
- * AppUserModelID; macOS uses `osascript`, Linux `notify-send`.
- *
- * The browser half only draws the Settings switch and reports the page's focus,
- * so the Host can stay quiet while the user is reading that very Session.
+ * One subscription (`session/event`), one waterfall observer
+ * (`user-questions/request`), one route (`/completion-notify`), one preference
+ * file. Anything that would need a second source of truth belongs in `core.js`
+ * as a pure function instead.
  *
  * @module @local/dsh-completion-notify
  */
 
-import { spawn } from 'node:child_process'
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { dirname, isAbsolute, join } from 'node:path'
 
-const ROUTE_STATE = '/completion-notify/state'
-const ROUTE_TEST = '/completion-notify/test'
-/** Registered AppUserModelID of the desktop shell; Windows toasts need one. */
-const WINDOWS_APP_ID = 'electron.app.DeepSeek Harness'
-const MAX_LABEL = 18
-const TOAST_TIMEOUT_MS = 8000
-const DEDUPE_MS = 10000
-/** A browser report older than this no longer means "the user is looking". */
-const STATE_FRESH_MS = 90 * 1000
+import {
+  COALESCE_MS,
+  classify,
+  compose,
+  composeDigest,
+  defaultPrefs,
+  dedupeKey,
+  inQuietHours,
+  isCompletionCategory,
+  migrateLegacy,
+  normalizePrefs,
+  plan,
+  resolveLabel,
+  toastIdentity,
+} from './core.js'
+import { createChannel } from './deliver.js'
 
-/** Live state shared by the event listeners and the browser-facing routes. */
-const state = {
-  enabled: true,
-  visible: true,
-  focused: true,
-  mainSessionId: null,
-  updatedAt: 0,
+/** The single HTTP endpoint this plugin owns. */
+const ROUTE = '/completion-notify'
+
+/** A preference document is a few hundred bytes; anything larger is a mistake. */
+const MAX_BODY_BYTES = 8 * 1024
+
+/** A client that has not reported for this long no longer counts as "watching". */
+const CLIENT_TTL_MS = 150_000
+
+/** Bounded state: every map here has a cap so a long-lived host cannot grow. */
+const MAX_CLIENTS = 8
+const MAX_LABELS = 64
+const MAX_TURNS = 64
+const MAX_DEDUPE = 64
+const MAX_PENDING = 32
+const HISTORY_LIMIT = 20
+
+/** A turn that started longer ago than this cannot explain a duration. */
+const MAX_TURN_MS = 2 * 60 * 60 * 1000
+
+/** Coalesced preference writes into one file replacement. */
+const PERSIST_DEBOUNCE_MS = 300
+
+/** The sample a user triggers from the settings row. */
+const SAMPLE = Object.freeze({
+  zh: { title: '「示例会话」任务完成', body: '通知已开启：任务完成时会这样提醒你。' },
+  en: { title: '“Example session” finished', body: 'Notifications are on: this is what a finished turn looks like.' },
+})
+
+// ── HTTP plumbing ─────────────────────────────────────────────────────────
+
+function sendJson(res, status, body) {
+  const text = JSON.stringify(body)
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+    'content-length': Buffer.byteLength(text),
+  })
+  res.end(text)
 }
 
-let logger = console
+function sendError(res, status, code, message) {
+  sendJson(res, status, { error: { code, message } })
+}
 
-function log(message) {
+/** True for a host name that is this machine's loopback interface. */
+function isLoopbackHost(value) {
+  if (typeof value !== 'string' || value === '') return false
+  const raw = value.startsWith('[') ? value.slice(1, value.indexOf(']')) : value.split(':')[0]
+  const host = raw.toLowerCase()
+  if (host === 'localhost' || host === '::1') return true
+  // A literal IPv4 in 127/8 only: `127.0.0.1.attacker.com` also starts with "127.".
+  const parts = host.split('.')
+  return parts.length === 4 && parts[0] === '127' && parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255)
+}
+
+/**
+ * Answer only loopback callers. A loopback peer is not enough on its own: a page
+ * on a rebinding domain also connects to 127.0.0.1, so the `Host` header and a
+ * present `Origin` must be loopback too.
+ */
+function isLoopback(req) {
+  const address = req.socket?.remoteAddress
+  if (typeof address !== 'string') return false
+  const peer = (address.startsWith('::ffff:') ? address.slice(7) : address).split('%')[0]
+  if (!(peer === '::1' || peer.startsWith('127.'))) return false
+  if (!isLoopbackHost(req.headers.host)) return false
+  const origin = req.headers.origin
+  if (origin === undefined) return true
   try {
-    if (typeof logger?.info === 'function') logger.info(`[completion-notify] ${message}`)
-    else console.log(`[completion-notify] ${message}`)
-  } catch (_error) {
-    /* logging must never break a notification */
+    return isLoopbackHost(new URL(origin).host)
+  } catch {
+    return false
   }
 }
 
-// ── delivery ──────────────────────────────────────────────────────────────
-
-function escapeXml(value) {
-  return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
-}
-
-function psQuote(value) {
-  return `'${String(value).replace(/'/g, "''")}'`
-}
-
-/** The hidden notifier helper for this platform, or undefined when there is none. */
-function notifierCommand(title, body) {
-  if (process.platform === 'win32') {
-    const xml =
-      '<toast><visual><binding template="ToastGeneric">' +
-      `<text>${escapeXml(title)}</text><text>${escapeXml(body)}</text>` +
-      '</binding></visual></toast>'
-    const script = [
-      "$ErrorActionPreference = 'Stop'",
-      // A desktop app may only toast with a registered AppUserModelID when its
-      // own process claims that id; PowerShell has to claim it explicitly.
-      '$signature = @"',
-      'using System;',
-      'using System.Runtime.InteropServices;',
-      'public static class DshAumid {',
-      '  [DllImport("shell32.dll", CharSet = CharSet.Unicode)]',
-      '  public static extern int SetCurrentProcessExplicitAppUserModelID(string appId);',
-      '}',
-      '"@',
-      'Add-Type -TypeDefinition $signature -ErrorAction SilentlyContinue | Out-Null',
-      `try { [DshAumid]::SetCurrentProcessExplicitAppUserModelID(${psQuote(WINDOWS_APP_ID)}) | Out-Null } catch { }`,
-      '[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime] | Out-Null',
-      '[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom, ContentType=WindowsRuntime] | Out-Null',
-      '$xml = New-Object Windows.Data.Xml.Dom.XmlDocument',
-      `$xml.LoadXml(${psQuote(xml)})`,
-      '$toast = New-Object Windows.UI.Notifications.ToastNotification $xml',
-      `[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier(${psQuote(WINDOWS_APP_ID)}).Show($toast)`,
-    ].join('\r\n')
-    return {
-      command: 'powershell.exe',
-      args: ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
-    }
-  }
-  if (process.platform === 'darwin') {
-    const script = `display notification ${JSON.stringify(body)} with title ${JSON.stringify(title)} sound name "Glass"`
-    return { command: 'osascript', args: ['-e', script] }
-  }
-  if (process.platform === 'linux') return { command: 'notify-send', args: [title, body] }
-  return undefined
-}
-
-/** Run one notifier to completion; false when it could not be spawned/ended well. */
-function runNotifier(command, args) {
-  return new Promise((resolve) => {
-    let settled = false
-    const finish = (ok) => {
-      if (settled) return
-      settled = true
-      resolve(ok)
-    }
-    try {
-      const child = spawn(command, args, { stdio: 'ignore', windowsHide: true })
-      const timer = setTimeout(() => {
-        try {
-          child.kill()
-        } catch (_error) {
-          /* already gone */
-        }
-        finish(false)
-      }, TOAST_TIMEOUT_MS)
-      child.on('error', (error) => {
-        clearTimeout(timer)
-        log(`${command} failed: ${error.message}`)
-        finish(false)
-      })
-      child.on('close', (code) => {
-        clearTimeout(timer)
-        if (code !== 0) log(`${command} exited ${String(code)}`)
-        finish(code === 0)
-      })
-    } catch (error) {
-      log(`${command} spawn error: ${String(error)}`)
-      finish(false)
-    }
+/** A bounded JSON request body; anything larger or malformed rejects. */
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = []
+    let size = 0
+    req.on('data', (chunk) => {
+      size += chunk.length
+      if (size > MAX_BODY_BYTES) {
+        const error = new Error(`request body is larger than ${MAX_BODY_BYTES} bytes`)
+        error.status = 413
+        reject(error)
+        req.destroy()
+        return
+      }
+      chunks.push(chunk)
+    })
+    req.on('end', () => {
+      if (chunks.length === 0) {
+        resolve({})
+        return
+      }
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')))
+      } catch {
+        const error = new Error('request body is not valid JSON')
+        error.status = 400
+        reject(error)
+      }
+    })
+    req.on('error', (error) => reject(error))
   })
 }
 
-/** One notification at a time: concurrent turns must not start N helpers. */
-const queue = []
-const shown = new Map()
-let draining = false
+// ── storage ───────────────────────────────────────────────────────────────
 
-function enqueue(title, body) {
-  if (state.enabled !== true) return
-  const now = Date.now()
-  for (const [key, at] of shown) if (now - at > DEDUPE_MS) shown.delete(key)
-  if (shown.has(title)) return
-  shown.set(title, now)
-  queue.push({ title, body })
-  if (!draining) void drain()
+/** The Harness home: `DSH_HOME`, else the profile directory's grandparent. */
+function dshHome() {
+  const profileDir = process.env.DSH_PROFILE_DIR
+  const home =
+    process.env.DSH_HOME ||
+    (profileDir ? dirname(dirname(profileDir)) : '') ||
+    join(process.env.USERPROFILE ?? process.env.HOME ?? '', '.dsh')
+  return isAbsolute(home) ? home : undefined
 }
 
-async function drain() {
-  draining = true
-  try {
-    while (queue.length > 0) {
-      const item = queue.shift()
-      const command = notifierCommand(item.title, item.body)
-      if (command !== undefined) await runNotifier(command.command, command.args)
-    }
-  } finally {
-    draining = false
-  }
+/** Where the preferences live; `undefined` when no home can be resolved. */
+function prefsPath() {
+  const home = dshHome()
+  return home === undefined ? undefined : join(home, 'cache', 'dsh-completion-notify', 'prefs.json')
 }
-
-// ── Session facts ─────────────────────────────────────────────────────────
-
-const labels = new Map()
 
 function sessionIdOf(session) {
   const id = session?.header?.id ?? session?.id
-  return typeof id === 'string' ? id : undefined
+  return typeof id === 'string' && id !== '' ? id : undefined
 }
 
-/** The Session's durable title, else its working directory, else a short id. */
-function longLabel(ctx, session) {
+/** The durable title, without folding a log when the service is absent. */
+function readSessionTitle(ctx, session) {
   try {
     const titles = typeof ctx?.get === 'function' ? ctx.get('sessionTitle') : undefined
     const snapshot = typeof titles?.get === 'function' ? titles.get(session) : undefined
-    const title = typeof snapshot?.title === 'string' ? snapshot.title.trim() : ''
-    if (title !== '') return title
-  } catch (_error) {
-    /* fall through */
+    if (typeof snapshot?.title === 'string') return snapshot.title
+  } catch {
+    /* a title is a nicety, never a requirement */
   }
-  const cwd = session?.header?.cwd
-  const directory = typeof cwd === 'string' ? cwd.split(/[\\/]+/).filter((part) => part !== '').pop() : undefined
-  if (typeof directory === 'string' && directory !== '') return directory
-  const id = sessionIdOf(session)
-  return typeof id === 'string' ? id.slice(-6) : '未命名会话'
+  return ''
 }
 
-/** Cached short label: folding a Session log is not work to repeat per turn. */
-function shortLabel(ctx, session) {
-  const id = sessionIdOf(session)
-  const cached = id === undefined ? undefined : labels.get(id)
-  if (cached !== undefined) return cached
-  const label = longLabel(ctx, session)
-  const short = label.length > MAX_LABEL ? `${label.slice(0, MAX_LABEL)}…` : label
-  if (id !== undefined) {
-    if (labels.size > 64) labels.clear()
-    labels.set(id, short)
-  }
-  return short
-}
-
-/** True while the user has this exact Session in front of them. */
-function watching(sessionId) {
-  const fresh = state.updatedAt !== 0 && Date.now() - state.updatedAt < STATE_FRESH_MS
-  return fresh && state.visible === true && state.focused === true && state.mainSessionId !== null && state.mainSessionId === sessionId
-}
-
-/** Fold one Session log event into a notification. */
-function handleSessionEvent(ctx, session, event) {
-  const type = event?.type
-  if (type !== 'turn/end' && type !== 'approval/asked') return
-  if (session?.header?.origin === 'subagent') return
-  const sessionId = sessionIdOf(session)
-  const label = shortLabel(ctx, session)
-
-  if (type === 'approval/asked') {
-    const toolName = typeof event.data?.toolName === 'string' ? event.data.toolName : ''
-    enqueue(`「${label}」等你授权`, toolName === '' ? '有工具请求权限，回到 DSH 处理。' : `${toolName} 请求权限，回到 DSH 处理。`)
-    return
-  }
-
-  if (watching(sessionId)) return
-  const kind = event.data?.reason?.kind
-  if (kind === 'completed') enqueue(`「${label}」任务完成`, '回复结束，回到 DSH 查看。')
-  else if (kind === 'error') enqueue(`「${label}」任务出错`, '本轮执行出错，回到 DSH 查看。')
-  else enqueue(`「${label}」任务中断`, `本轮结束（${String(kind ?? '未知原因')}）。`)
-}
-
-// ── browser routes ────────────────────────────────────────────────────────
-
-function reply(response, payload) {
-  response.writeHead(200, { 'content-type': 'application/json; charset=utf-8' })
-  response.end(JSON.stringify(payload))
-}
+// ── runtime ───────────────────────────────────────────────────────────────
 
 /**
- * `POST /completion-notify/state?enabled=1&visible=1&focused=0&main=<id>` —
- * the browser reports the switch and focus; a GET reads the state back.
+ * One host lifecycle: state, subscriptions, route, delivery.
+ *
+ * Exported (not just constructed inside {@link apply}) so the wiring tests can
+ * inject a fake channel and drive real session events through it.
  */
-function handleState(request, response) {
-  if (request.method !== 'POST') {
-    reply(response, { ...state })
-    return
+export class Runtime {
+  #ctx
+  #logger
+  #channel
+  #file
+  #turnStarts = new Map()
+  #labels = new Map()
+  #labelOwners = new Map()
+  #dedupe = new Map()
+  #clients = new Map()
+  #pending = new Map()
+  #history = []
+  #digest = { openAt: undefined, count: 0, labels: [] }
+  #writeTimer = null
+  #disposed = false
+  #prefs = defaultPrefs()
+  #prefsExists = false
+  #persisted = true
+
+  /**
+   * @param ctx - the host plugin context.
+   * @param options - `{ channel }`, injected by the tests.
+   */
+  constructor(ctx, options = {}) {
+    this.#ctx = ctx
+    this.#logger = ctx?.logger ?? console
+    this.#channel = options.channel ?? createChannel({ logger: this.#logger })
+    this.#file = options.prefsPath === undefined ? prefsPath() : options.prefsPath
+    this.#load()
   }
-  const query = new URL(request.url ?? '/', 'http://localhost').searchParams
-  const flag = (name) => (query.get(name) === '1' ? true : query.get(name) === '0' ? false : undefined)
-  const enabledFlag = flag('enabled')
-  const visibleFlag = flag('visible')
-  const focusedFlag = flag('focused')
-  if (enabledFlag !== undefined) state.enabled = enabledFlag
-  if (visibleFlag !== undefined) state.visible = visibleFlag
-  if (focusedFlag !== undefined) state.focused = focusedFlag
-  const main = query.get('main')
-  if (main !== null) state.mainSessionId = main === '' ? null : main
-  state.updatedAt = Date.now()
-  reply(response, { ok: true })
+
+  // ── state the tests and the route read ─────────────────────────────────
+
+  /** The normalized preferences (a live object; callers must not mutate it). */
+  get prefs() {
+    return this.#prefs
+  }
+
+  /** The host logger this runtime writes to. */
+  get logger() {
+    return this.#logger
+  }
+
+  /** The channel health the settings row shows. */
+  health() {
+    return this.#channel.status()
+  }
+
+  /** Everything `GET /completion-notify` answers. */
+  snapshot() {
+    return {
+      prefs: this.#prefs,
+      prefsExists: this.#prefsExists,
+      persisted: this.#persisted,
+      health: this.#channel.status(),
+      clients: this.#clients.size,
+      pendingApprovals: this.#pending.size,
+      digest: { count: this.#digest.count, openAt: this.#digest.openAt ?? null },
+      // Deliveries resolve asynchronously, so the ring is not stored in clock
+      // order; the row reads it newest-first.
+      recent: [...this.#history].sort((left, right) => right.at - left.at).slice(0, 10),
+    }
+  }
+
+  // ── preferences ────────────────────────────────────────────────────────
+
+  #load() {
+    if (this.#file === undefined) {
+      this.#persisted = false
+      return
+    }
+    try {
+      this.#prefs = normalizePrefs(JSON.parse(readFileSync(this.#file, 'utf8')))
+      this.#prefsExists = true
+    } catch (error) {
+      if (error?.code === 'ENOENT') {
+        // No file yet is the normal first run, not a failure.
+        this.#prefsExists = false
+      } else {
+        this.#persisted = false
+        this.#warn(`could not read preferences: ${String(error)}`)
+      }
+    }
+  }
+
+  /** Merge one untrusted preference document and persist it. */
+  applyPrefs(raw) {
+    const next = normalizePrefs(raw)
+    next.revision = this.#prefs.revision + 1
+    this.#prefs = next
+    this.#prefsExists = true
+    this.#scheduleSave()
+    return next
+  }
+
+  /** Adopt a 1.0 browser preference once, only while no file exists. */
+  migrate(raw) {
+    if (this.#prefsExists) return false
+    const candidate = migrateLegacy(raw)
+    if (candidate === undefined) return false
+    this.applyPrefs(candidate)
+    this.flush()
+    return true
+  }
+
+  #scheduleSave() {
+    if (this.#writeTimer !== null) return
+    this.#writeTimer = setTimeout(() => {
+      this.#writeTimer = null
+      this.flush()
+    }, PERSIST_DEBOUNCE_MS)
+    this.#writeTimer.unref?.()
+  }
+
+  /** Write the preference file atomically (temporary file + rename). */
+  flush() {
+    if (this.#file === undefined) {
+      this.#persisted = false
+      return
+    }
+    try {
+      mkdirSync(dirname(this.#file), { recursive: true })
+      const temporary = `${this.#file}.tmp`
+      writeFileSync(temporary, `${JSON.stringify(this.#prefs, null, 2)}\n`, 'utf8')
+      renameSync(temporary, this.#file)
+      this.#persisted = true
+    } catch (error) {
+      this.#persisted = false
+      this.#warn(`could not write preferences: ${String(error)}`)
+    }
+  }
+
+  // ── clients (the browser half's focus reports) ──────────────────────────
+
+  /** Record what one page says about itself, replacing its previous report. */
+  reportClient(payload) {
+    const clientId = typeof payload?.clientId === 'string' ? payload.clientId.slice(0, 64) : ''
+    if (clientId === '') return false
+    if (this.#clients.size >= MAX_CLIENTS && !this.#clients.has(clientId)) {
+      const oldest = [...this.#clients.entries()].sort((a, b) => a[1].at - b[1].at)[0]
+      if (oldest !== undefined) this.#clients.delete(oldest[0])
+    }
+    this.#clients.set(clientId, {
+      visible: payload.visible === true,
+      focused: payload.focused === true,
+      sessionId: typeof payload.sessionId === 'string' && payload.sessionId !== '' ? payload.sessionId : undefined,
+      lang: payload.lang === 'en' ? 'en' : 'zh',
+      at: Date.now(),
+    })
+    return true
+  }
+
+  /** Forget one page (it sent `pagehide`). */
+  forgetClient(clientId) {
+    return typeof clientId === 'string' ? this.#clients.delete(clientId) : false
+  }
+
+  /** True while a live page shows exactly this Session in front of the user. */
+  #watching(sessionId) {
+    const now = Date.now()
+    let watching = false
+    for (const [id, client] of this.#clients) {
+      if (now - client.at > CLIENT_TTL_MS) {
+        this.#clients.delete(id)
+        continue
+      }
+      if (client.visible && client.focused && client.sessionId === sessionId) watching = true
+    }
+    return watching
+  }
+
+  /** The language the last reporting page uses; `zh` until one speaks. */
+  #lang() {
+    for (const client of this.#clients.values()) {
+      if (client.lang === 'en') return 'en'
+    }
+    return 'zh'
+  }
+
+  // ── session facts ──────────────────────────────────────────────────────
+
+  /**
+   * Fold one session event into a notification decision.
+   *
+   * Called for every event of every session, so the first thing it does is let
+   * {@link classify} reject the 60-plus event types that cannot notify.
+   */
+  onSessionEvent(session, event) {
+    const fact = classify(event, session?.header)
+    if (fact === undefined) return
+    const sessionId = sessionIdOf(session)
+    if (fact.turnStart === true) {
+      if (sessionId !== undefined) this.#rememberTurn(sessionId, fact)
+      return
+    }
+    if (fact.clearApproval !== undefined) {
+      this.#clearPending(fact.clearApproval)
+      return
+    }
+    if (sessionId === undefined) return
+    // An approval cannot outlive the turn that asked for it.
+    if (isCompletionCategory(fact.category)) this.#clearPendingFor(sessionId)
+    const label = this.#labelFor(session, sessionId)
+    this.#decide(fact, sessionId, label, fact.at ?? Date.now())
+  }
+
+  /** A user question blocks the turn exactly like an approval does. */
+  onQuestion(request, agent) {
+    const session = agent?.session ?? request?.agent?.session
+    const sessionId = sessionIdOf(session)
+    if (sessionId === undefined) return
+    const first = Array.isArray(request?.questions) ? request.questions[0] : undefined
+    const label = this.#labelFor(session, sessionId)
+    this.#decide(
+      {
+        category: 'question',
+        at: Date.now(),
+        questionId: typeof first?.id === 'string' ? first.id : sessionId,
+        detail: typeof first?.question === 'string' ? first.question : '',
+      },
+      sessionId,
+      label,
+      Date.now(),
+    )
+  }
+
+  #rememberTurn(sessionId, fact) {
+    if (this.#turnStarts.size >= MAX_TURNS && !this.#turnStarts.has(sessionId)) this.#turnStarts.clear()
+    this.#turnStarts.set(sessionId, { at: fact.at, turn: fact.turn })
+  }
+
+  /** How long the turn that just ended took, when the start is still known. */
+  #durationOf(sessionId, fact) {
+    if (!isCompletionCategory(fact.category)) return undefined
+    const start = this.#turnStarts.get(sessionId)
+    if (start === undefined) return undefined
+    if (fact.turn === undefined || start.turn === undefined || fact.turn !== start.turn) return undefined
+    this.#turnStarts.delete(sessionId)
+    const elapsed = fact.at - start.at
+    return elapsed > 0 && elapsed < MAX_TURN_MS ? elapsed : undefined
+  }
+
+  /** Resolve (and cache) the label a session's notifications carry. */
+  #labelFor(session, sessionId) {
+    const cached = this.#labels.get(sessionId)
+    if (cached !== undefined) return cached
+    if (this.#labels.size >= MAX_LABELS) {
+      this.#labels.clear()
+      this.#labelOwners.clear()
+    }
+    const taken = new Set(this.#labelOwners.keys())
+    const label = resolveLabel(
+      { title: readSessionTitle(this.#ctx, session), cwd: session?.header?.cwd, id: sessionId },
+      taken,
+    )
+    this.#labels.set(sessionId, label)
+    this.#labelOwners.set(label, sessionId)
+    return label
+  }
+
+  // ── the decision path ──────────────────────────────────────────────────
+
+  #decide(fact, sessionId, label, at) {
+    fact.sessionId = sessionId
+    const now = new Date(at)
+    const quiet = inQuietHours(this.#prefs, now.getHours(), now.getMinutes())
+    const key = dedupeKey(sessionId, fact.category)
+    const decision = plan(fact, {
+      prefs: this.#prefs,
+      at,
+      quiet,
+      watching: this.#watching(sessionId),
+      lastShownAt: this.#dedupe.get(key),
+      digestOpenAt: this.#digest.openAt,
+    })
+
+    if (decision.deliver === 'skip') {
+      this.#record({ at, category: fact.category, label, reason: decision.reason, delivered: false })
+      return
+    }
+
+    if (fact.category === 'approval' && fact.approvalId !== undefined) {
+      this.#trackApproval(fact, sessionId, label, at)
+    }
+
+    const lang = this.#lang()
+    if (decision.deliver === 'digest') {
+      this.#digest.count += 1
+      // The body lists a few names; keep the window's label list bounded.
+      this.#digest.labels = [...this.#digest.labels, label].slice(-6)
+      const text = composeDigest(this.#digest.count, this.#digest.labels, lang)
+      void this.#deliver({ ...text, tag: 'done', group: 'digest' }, { at, category: 'completed', label, reason: 'coalesced' })
+      this.#dedupe.set(key, at)
+      return
+    }
+
+    if (fact.category === 'completed') {
+      this.#digest = { openAt: at, count: 1, labels: [label] }
+    } else if (now.getTime() - (this.#digest.openAt ?? 0) > COALESCE_MS) {
+      this.#digest = { openAt: undefined, count: 0, labels: [] }
+    }
+
+    const text = compose(fact, label, { lang, durationMs: this.#durationOf(sessionId, fact) })
+    void this.#deliver(
+      { ...text, ...toastIdentity(fact), silent: decision.silent },
+      { at, category: fact.category, label, reason: decision.reason },
+    )
+    this.#dedupe.set(key, at)
+    if (this.#dedupe.size > MAX_DEDUPE) this.#dedupe.clear()
+  }
+
+  // ── approvals ──────────────────────────────────────────────────────────
+
+  #trackApproval(fact, sessionId, label, at) {
+    const minutes = this.#prefs.approvalReminder.minutes
+    if (this.#prefs.approvalReminder.enabled !== true) return
+    if (this.#pending.size >= MAX_PENDING) {
+      const oldest = [...this.#pending.entries()].sort((a, b) => a[1].at - b[1].at)[0]
+      if (oldest !== undefined) this.#clearPending(oldest[0])
+    }
+    const timer = setTimeout(() => this.#remind(fact.approvalId), Math.max(1, minutes) * 60_000)
+    timer.unref?.()
+    this.#pending.set(fact.approvalId, { sessionId, label, at, timer, fact })
+  }
+
+  /** One repeat for an approval nobody answered; it replaces the first toast. */
+  #remind(approvalId) {
+    const entry = this.#pending.get(approvalId)
+    if (entry === undefined || this.#disposed) return
+    this.#pending.delete(approvalId)
+    if (this.#prefs.enabled !== true || this.#prefs.categories.approval !== true) return
+    if (this.#watching(entry.sessionId)) {
+      // The user has that session in front of them; the request is visible.
+      return
+    }
+    const lang = this.#lang()
+    const text = compose(entry.fact, entry.label, { lang, reminder: true })
+    void this.#deliver(
+      { ...text, ...toastIdentity(entry.fact), silent: inQuietHours(this.#prefs, new Date().getHours(), new Date().getMinutes()) },
+      { at: Date.now(), category: 'approval', label: entry.label, reason: 'reminder' },
+    )
+  }
+
+  #clearPending(approvalId) {
+    const entry = this.#pending.get(approvalId)
+    if (entry === undefined) return
+    clearTimeout(entry.timer)
+    this.#pending.delete(approvalId)
+  }
+
+  /** Drop every approval reminder that belongs to one session. */
+  #clearPendingFor(sessionId) {
+    for (const [approvalId, entry] of this.#pending) {
+      if (entry.sessionId !== sessionId) continue
+      clearTimeout(entry.timer)
+      this.#pending.delete(approvalId)
+    }
+  }
+
+  // ── delivery and history ───────────────────────────────────────────────
+
+  async #deliver(item, meta) {
+    if (this.#disposed) return
+    let result
+    try {
+      result = await this.#channel.show(item)
+    } catch (error) {
+      result = { ok: false, reason: 'exception', error: String(error) }
+    }
+    this.#record({
+      at: meta.at,
+      category: meta.category,
+      label: meta.label,
+      reason: result.ok === true ? meta.reason : (result.reason ?? 'delivery-failed'),
+      delivered: result.ok === true,
+      ms: result.ms,
+    })
+  }
+
+  #record(entry) {
+    this.#history.unshift(entry)
+    if (this.#history.length > HISTORY_LIMIT) this.#history.length = HISTORY_LIMIT
+  }
+
+  /** One sample toast for the settings row, reporting the real delivery result. */
+  async sendSample() {
+    const lang = this.#lang()
+    const sample = SAMPLE[lang]
+    const started = Date.now()
+    const result = await this.#channel.show({ ...sample, tag: 'sample', group: 'sample' })
+    const ms = result.ms ?? Date.now() - started
+    this.#record({
+      at: started,
+      category: 'test',
+      label: lang === 'en' ? 'Example session' : '示例会话',
+      reason: result.ok === true ? 'ok' : (result.reason ?? 'delivery-failed'),
+      delivered: result.ok === true,
+      ms,
+    })
+    return { ok: result.ok === true, ms, reason: result.reason, health: this.#channel.status() }
+  }
+
+  // ── the route ──────────────────────────────────────────────────────────
+
+  /** `GET` returns the snapshot; `POST` takes one operation per request. */
+  async handleRoute(req, res) {
+    if (!isLoopback(req)) {
+      sendError(res, 403, 'forbidden', 'this route answers loopback callers only')
+      return
+    }
+    if (req.method === 'GET' || req.method === 'HEAD') {
+      sendJson(res, 200, this.snapshot())
+      return
+    }
+    if (req.method !== 'POST') {
+      sendError(res, 405, 'method-not-allowed', 'use GET or POST')
+      return
+    }
+    let body
+    try {
+      body = await readJsonBody(req)
+    } catch (error) {
+      sendError(res, error?.status ?? 400, 'bad-request', String(error?.message ?? error))
+      return
+    }
+    const op = body?.op
+    switch (op) {
+      case 'client.state': {
+        const ok = this.reportClient(body)
+        sendJson(res, ok ? 200 : 400, ok ? { ok: true } : { error: { code: 'bad-client', message: 'clientId is required' } })
+        return
+      }
+      case 'client.bye': {
+        this.forgetClient(body?.clientId)
+        sendJson(res, 200, { ok: true })
+        return
+      }
+      case 'prefs.set': {
+        const prefs = this.applyPrefs(body?.prefs)
+        sendJson(res, 200, { ok: true, prefs, persisted: this.#persisted })
+        return
+      }
+      case 'migrate': {
+        const applied = this.migrate(body?.prefs)
+        sendJson(res, 200, { ok: true, applied, prefs: this.#prefs })
+        return
+      }
+      case 'test': {
+        sendJson(res, 200, await this.sendSample())
+        return
+      }
+      default:
+        sendError(res, 400, 'unknown-op', `unknown op ${JSON.stringify(op)}`)
+    }
+  }
+
+  // ── lifecycle ──────────────────────────────────────────────────────────
+
+  #warn(message) {
+    try {
+      this.#logger?.warn?.(`[completion-notify] ${message}`)
+    } catch {
+      /* logging must never break a notification */
+    }
+  }
+
+  /** Release every timer, the notifier helper, and any pending preference write. */
+  dispose() {
+    if (this.#disposed) return
+    this.#disposed = true
+    if (this.#writeTimer !== null) {
+      clearTimeout(this.#writeTimer)
+      this.#writeTimer = null
+      this.flush()
+    }
+    for (const entry of this.#pending.values()) clearTimeout(entry.timer)
+    this.#pending.clear()
+    this.#clients.clear()
+    try {
+      this.#channel.dispose()
+    } catch (error) {
+      this.#warn(`channel dispose failed: ${String(error)}`)
+    }
+  }
 }
 
-/** One sample toast for the settings row. */
-function handleTest(request, response) {
-  const wasEnabled = state.enabled
-  state.enabled = true
-  enqueue('「示例会话」任务完成', '通知已开启：任务完成时会这样提醒你。')
-  state.enabled = wasEnabled
-  reply(response, { ok: true })
-}
+// ── plugin ────────────────────────────────────────────────────────────────
 
-/** Services this Host plugin needs before it activates. */
+/** Services this host plugin needs before it activates. */
 export const inject = ['webServer']
 
 /**
- * Subscribe to Session events and publish the browser-facing routes.
- * @param ctx - the Host plugin context.
+ * Wire one runtime into the host: the route, the session subscription, and the
+ * user-question waterfall observer.
+ *
+ * @param ctx - the host plugin context.
+ * @param options - `{ channel, prefsPath }`, used by the tests.
+ */
+export function createRuntime(ctx, options = {}) {
+  const runtime = new Runtime(ctx, options)
+
+  ctx.effect(
+    () => ctx.webServer.register({ kind: 'exact', path: ROUTE, handler: (req, res) => void runtime.handleRoute(req, res) }),
+    'completion-notify: route',
+  )
+
+  ctx.effect(
+    () =>
+      ctx.on('session/event', (session, event) => {
+        try {
+          runtime.onSessionEvent(session, event)
+        } catch (error) {
+          runtimeLogger(runtime).warn?.(`[completion-notify] event handler failed: ${String(error)}`)
+        }
+      }),
+    'completion-notify: session events',
+  )
+
+  // A waterfall observer: it must always hand the question on to the next
+  // answerer, whatever happens on the way.
+  ctx.effect(
+    () =>
+      ctx.on('user-questions/request', function (request, next) {
+        try {
+          const agent = this !== undefined && this !== null ? this.agent : request?.agent
+          runtime.onQuestion(request, agent)
+        } catch (error) {
+          runtimeLogger(runtime).warn?.(`[completion-notify] question observer failed: ${String(error)}`)
+        }
+        return next()
+      }),
+    'completion-notify: user questions',
+  )
+
+  ctx.effect(() => () => runtime.dispose(), 'completion-notify: dispose')
+  return runtime
+}
+
+/** The runtime's logger, without widening its public surface. */
+function runtimeLogger(runtime) {
+  return runtime.logger
+}
+
+/**
+ * Plugin entry.
+ *
+ * @param ctx - the host plugin context.
  */
 export function apply(ctx) {
-  if (ctx.logger !== undefined) logger = ctx.logger
-
-  ctx.on('session/event', (session, event) => {
-    try {
-      handleSessionEvent(ctx, session, event)
-    } catch (error) {
-      log(`handler error: ${String(error)}`)
-    }
-  })
-
-  // A human question blocks the turn like an approval does. Observation only:
-  // the waterfall always continues.
-  ctx.on('user-questions/request', function (request, next) {
-    try {
-      const agent = this !== undefined && this !== null ? this.agent : undefined
-      if (agent !== undefined) enqueue(`「${shortLabel(ctx, agent.session)}」等你回答`, '有提问等你回答，回到 DSH 处理。')
-    } catch (_error) {
-      /* never block the question */
-    }
-    return next()
-  })
-
-  ctx.effect(
-    () => ctx.webServer.register({ kind: 'exact', path: ROUTE_STATE, handler: handleState }),
-    'completion-notify: state route',
-  )
-  ctx.effect(
-    () => ctx.webServer.register({ kind: 'exact', path: ROUTE_TEST, handler: handleTest }),
-    'completion-notify: test route',
-  )
+  createRuntime(ctx)
 }
