@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Side chat · 侧边对话",
-    "description": "Keep detours out of the main thread. When a sentence in a long answer stops making sense, select it and press 侧边追问 under that answer: the plugin forks the current Session, opens the branch in the right sidebar, and pre-fills the branch's composer with the selected passage as a quote, so you only add the question. However many passages you ask about, the original answer stays where it was. The Session header's 侧边对话 utility opens the same branch directly. The branch is a real Session that inherits the context up to the fork point (so each side turn carries that cost); pressing again returns to the same branch, and closing the tab releases it. With the plugin off, nothing is forked or shown.",
+    "description": "Keep detours out of the main thread. When a sentence in a long answer stops making sense, select it: a small fork icon appears just below the highlight. One press forks the current Session, opens the branch in the right sidebar, and pre-fills the branch's composer with the selected passage as a quote, so you only add the question. However many passages you ask about, the original answer stays where it was. The icon is this plugin's own overlay, so it does not take over DSH's selection bar — 引用文本 and 收藏 keep working, and nothing here depends on another plugin. The per-answer 侧边追问 action and the Session header's 侧边对话 utility reach the same branch. The branch is a real Session that inherits the context up to the fork point (so each side turn carries that cost); pressing again returns to the same branch, and closing the tab releases it. With the plugin off, nothing is forked or shown.",
     "detail": "docs/DETAIL.md"
   }
 }

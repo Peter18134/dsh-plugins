@@ -36,7 +36,7 @@ window.__ModuleLoader__.load({
   factory: (require) => {
     const React = require('react')
     const h = React.createElement
-    const { useEffect, useRef, useState } = React
+    const { useEffect, useRef, useState, useSyncExternalStore } = React
 
     const NS = 'sideChat'
     /** Stage-one implementation identity; also the stage-two seat key. */
@@ -50,6 +50,8 @@ window.__ModuleLoader__.load({
     const ENTRY_ID = 'side-chat.open'
     /** The action row's id under one finalized answer. */
     const ASK_ID = 'side-chat.ask'
+    /** The selection chip's overlay id. */
+    const CHIP_ID = 'side-chat.selection'
     /** Longest selection carried into the side composer as a quote. */
     const MAX_QUOTE = 4000
     /** Marks the injected stylesheet, so the plugin's effect can remove it. */
@@ -61,6 +63,7 @@ window.__ModuleLoader__.load({
         entryHint: '在右侧栏分叉一条支线，主对话不受打扰',
         ask: '侧边追问',
         askHint: '就选中的这一段去侧边问，主对话保持原样',
+        chipHint: '在侧边对话里追问这一段',
         quoteOpen: '「',
         quoteClose: '」',
         opening: '正在分叉会话…',
@@ -76,6 +79,7 @@ window.__ModuleLoader__.load({
         entryHint: 'Branch a side conversation so the main thread stays as it is',
         ask: 'Ask aside',
         askHint: 'Ask about the selected passage in the side chat; the main thread keeps its answer',
+        chipHint: 'Ask about this passage in the side chat',
         quoteOpen: '“',
         quoteClose: '”',
         opening: 'Branching the conversation…',
@@ -140,6 +144,34 @@ window.__ModuleLoader__.load({
 }
 .dsh-side-chat-ask:disabled { cursor: progress; opacity: 0.6; }
 .dsh-side-chat-ask svg { display: block; flex: none; }
+.dsh-side-chat-chip {
+  position: fixed;
+  z-index: 40;
+  display: flex;
+}
+.dsh-side-chat-chip button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-overlay);
+  color: var(--dsw-alias-label-primary);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 18%);
+  cursor: pointer;
+}
+.dsh-side-chat-chip button:hover {
+  background: var(--dsw-alias-bg-layer-2);
+  border-color: var(--dsw-alias-brand-primary);
+}
+.dsh-side-chat-chip button:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+.dsh-side-chat-chip svg { display: block; }
 .dsh-side-chat-panel {
   display: flex;
   flex-direction: column;
@@ -244,23 +276,67 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Read the text the reader highlighted in the conversation. A highlight
-     * inside this plugin's own panel is not a passage under discussion, so it is
-     * ignored.
+     * Read the passage the reader highlighted in the conversation, with where it
+     * sits on screen. A highlight inside this plugin's own panel, or inside any
+     * text field, is not a passage under discussion, so it is ignored.
+     * @returns the text and its bounding box, or `undefined`.
+     */
+    function readSelectionRange() {
+      try {
+        const selection = window.getSelection()
+        if (selection === null || selection.rangeCount === 0 || selection.isCollapsed) return undefined
+        const text = String(selection.toString() ?? '')
+        if (text.trim() === '') return undefined
+        const anchor = selection.anchorNode
+        const element = anchor === null ? null : anchor.nodeType === 1 ? anchor : anchor.parentElement
+        if (element === null || typeof element.closest !== 'function') return undefined
+        if (element.closest('.dsh-side-chat-panel') !== null) return undefined
+        if (element.closest('[contenteditable="true"], textarea, input') !== null) return undefined
+        if (element.closest('[data-chat-turn]') === null) return undefined
+        const rect = selection.getRangeAt(0).getBoundingClientRect()
+        if (rect.width === 0 && rect.height === 0) return undefined
+        return { text, rect }
+      } catch (_unavailable) {
+        return undefined
+      }
+    }
+
+    /**
+     * Read the text the reader highlighted in the conversation.
      * @returns the selected text, or `''`.
      */
     function readSelection() {
-      try {
-        const selection = window.getSelection()
-        if (selection === null || selection.rangeCount === 0) return ''
-        const text = String(selection.toString() ?? '')
-        if (text.trim() === '') return ''
-        const anchor = selection.anchorNode
-        const element = anchor === null ? null : anchor.nodeType === 1 ? anchor : anchor.parentElement
-        if (element !== null && typeof element.closest === 'function' && element.closest('.dsh-side-chat-panel') !== null) return ''
-        return text
-      } catch (_unavailable) {
-        return ''
+      const range = readSelectionRange()
+      return range === undefined ? '' : range.text
+    }
+
+    /**
+     * Tiny observable holding the selection chip's placement. The chip is an
+     * overlay entry, so its position has to travel through a store rather than
+     * props.
+     * @returns the observable snapshot source and its two verbs.
+     */
+    function createChipStore() {
+      const hidden = { visible: false, left: 0, top: 0, text: '', sessionId: '' }
+      let state = hidden
+      const listeners = new Set()
+      return {
+        getSnapshot: () => state,
+        subscribe: (listener) => {
+          listeners.add(listener)
+          return () => { listeners.delete(listener) }
+        },
+        hide: () => {
+          if (!state.visible) return
+          state = hidden
+          for (const listener of listeners) listener()
+        },
+        show: (next) => {
+          if (state.visible && state.left === next.left && state.top === next.top
+            && state.text === next.text && state.sessionId === next.sessionId) return
+          state = { visible: true, ...next }
+          for (const listener of listeners) listener()
+        },
       }
     }
 
@@ -320,6 +396,76 @@ window.__ModuleLoader__.load({
         document.head.appendChild(style)
         return () => { style.remove() }
       }, 'side-chat: styles')
+
+      /** Placement of the selection chip; see `createChipStore`. */
+      const chip = createChipStore()
+
+      /**
+       * The chip itself: one icon under the highlight, outside DSH's own
+       * selection bar. It belongs to this package alone, so it appears the same
+       * whether or not any other selection plugin is installed.
+       * @returns the chip, or nothing while no passage is highlighted.
+       */
+      function SelectionChip() {
+        const state = useSyncExternalStore(chip.subscribe, chip.getSnapshot, chip.getSnapshot)
+        if (!state.visible) return null
+        const open = () => {
+          const text = state.text
+          const sessionId = state.sessionId
+          chip.hide()
+          openSideChat(sessionId, text).catch((error) => {
+            console.warn('[side-chat] could not open the side branch:', error)
+          })
+        }
+        return h('div', { className: 'dsh-side-chat-chip', style: { left: state.left + 'px', top: state.top + 'px' } },
+          h('button', {
+            type: 'button',
+            title: t('chipHint'),
+            'aria-label': t('ask'),
+            // Hold the highlight: the press must not collapse the passage it acts on.
+            onMouseDown: (event) => { event.preventDefault() },
+            onClick: open,
+          }, h(BranchGlyph)),
+        )
+      }
+
+      // Follow the reader's highlight: one frame after every selection change the
+      // chip is either repositioned under the passage or gone. Scrolling, resizing
+      // and Escape retire it, so it never floats over text it no longer belongs to.
+      ctx.effect(() => {
+        let frame = 0
+        const update = () => {
+          frame = 0
+          const range = readSelectionRange()
+          if (range === undefined) { chip.hide(); return }
+          const sessionId = ctx.sidebarRight.mounted.getSnapshot()
+          if (typeof sessionId !== 'string' || sessionId === '') { chip.hide(); return }
+          const top = Math.min(Math.max(8, range.rect.bottom + 10), window.innerHeight - 44)
+          const left = Math.max(8, Math.min(range.rect.left, window.innerWidth - 44))
+          chip.show({ left, top, text: range.text, sessionId })
+        }
+        const schedule = () => {
+          if (frame !== 0) return
+          frame = window.requestAnimationFrame(update)
+        }
+        const onKey = (event) => { if (event.key === 'Escape') chip.hide() }
+        const retire = () => { chip.hide() }
+        document.addEventListener('selectionchange', schedule)
+        document.addEventListener('mouseup', schedule, true)
+        document.addEventListener('keyup', schedule, true)
+        document.addEventListener('keydown', onKey, true)
+        window.addEventListener('scroll', retire, true)
+        window.addEventListener('resize', retire)
+        return () => {
+          if (frame !== 0) window.cancelAnimationFrame(frame)
+          document.removeEventListener('selectionchange', schedule)
+          document.removeEventListener('mouseup', schedule, true)
+          document.removeEventListener('keyup', schedule, true)
+          document.removeEventListener('keydown', onKey, true)
+          window.removeEventListener('scroll', retire, true)
+          window.removeEventListener('resize', retire)
+        }
+      }, 'side-chat: selection tracking')
 
       /**
        * The branch's Conversation, rendered by the shipped content factory: the
@@ -656,6 +802,15 @@ window.__ModuleLoader__.load({
         locale: NS,
         label: () => t('ask'),
       }, AskFromAnswer)), 'side-chat: answer action')
+
+      // The chip lives in the frame-wide overlay, above every column, and is
+      // positioned by the selection tracker rather than by a layout slot.
+      ctx.effect(() => ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+        name: 'shell.overlay',
+        id: CHIP_ID,
+        order: 200,
+        locale: NS,
+      }, SelectionChip)), 'side-chat: selection chip')
     }
 
     return { inject, apply }
