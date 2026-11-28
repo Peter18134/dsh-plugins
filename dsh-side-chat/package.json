@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-side-chat",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "private": true,
   "description": "Branch a side conversation off the current session and keep it in the right sidebar, so a detour never costs the main thread.",
   "type": "module",

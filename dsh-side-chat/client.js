@@ -636,6 +636,9 @@ window.__ModuleLoader__.load({
                 quoted: context.current.quoted,
                 context: context.current.context,
                 history,
+                // Routing identity for providers that require one (the side
+                // question belongs to the conversation it came from).
+                sessionId: typeof sessionId === 'string' ? sessionId : undefined,
                 locale: String(typeof navigator === 'undefined' ? '' : navigator.language).toLowerCase().startsWith('zh') ? 'zh' : 'en',
               }),
             })

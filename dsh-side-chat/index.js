@@ -225,11 +225,15 @@ export function apply(ctx) {
     // The stream's terminal chunk carries a `FinishReason` object, not a bare
     // string: `{ kind: 'stop' }`, `{ kind: 'error', failure }`, and so on.
     let sawText = false
+    let settled = false
     try {
       const stream = ctx.llm.stream({
         provider: selection.provider,
         model: selection.model,
         ...(selection.reasoningEffort === undefined ? {} : { reasoningEffort: selection.reasoningEffort }),
+        // Some routes need the owning session to answer at all — the side
+        // question is asked from inside one, so it names it here.
+        ...(typeof body.sessionId === 'string' && body.sessionId !== '' ? { sessionId: body.sessionId } : {}),
         messages: [{ role: 'user', content: [{ type: 'text', text: composePrompt(body) }] }],
         temperature: 0.3,
         maxTokens: 1200,
@@ -245,6 +249,7 @@ export function apply(ctx) {
         }
         if (chunk?.type === 'finish') {
           const kind = chunk.reason === null || chunk.reason === undefined ? 'stop' : String(chunk.reason.kind ?? 'stop')
+          settled = true
           if (kind === 'error' || kind === 'aborted') {
             send({ error: describeFailure(chunk.reason?.failure, kind) })
           } else if (sawText !== true) {
@@ -254,7 +259,7 @@ export function apply(ctx) {
           }
         }
       }
-      send({ done: true })
+      if (settled !== true) send({ done: true })
     } catch (error) {
       send({ error: String(error?.message ?? error) })
     } finally {
