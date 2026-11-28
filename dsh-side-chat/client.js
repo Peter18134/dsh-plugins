@@ -214,11 +214,11 @@ window.__ModuleLoader__.load({
 .dsh-side-chat-head .dsh-side-chat-mode[data-active='true'] {
   border-color: transparent;
   background: var(--dsw-alias-brand-primary);
-  color: #fff;
+  color: var(--dsw-alias-bg-base);
 }
 .dsh-side-chat-head .dsh-side-chat-mode[data-active='true']:hover {
   background: var(--dsw-alias-brand-primary);
-  color: #fff;
+  color: var(--dsw-alias-bg-base);
   opacity: 0.9;
 }
 .dsh-side-chat-thread {
@@ -299,7 +299,7 @@ window.__ModuleLoader__.load({
 .dsh-side-chat-actions button[data-primary='true'] {
   border-color: transparent;
   background: var(--dsw-alias-brand-primary);
-  color: #fff;
+  color: var(--dsw-alias-bg-base);
 }
 .dsh-side-chat-actions button:disabled { opacity: 0.55; cursor: not-allowed; }
 `
