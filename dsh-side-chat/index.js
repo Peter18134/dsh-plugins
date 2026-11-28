@@ -116,34 +116,63 @@ function readJsonBody(req) {
 }
 
 /**
+ * Which answering mode a request asks for.
+ *
+ * `minimal` is the default and the reason this plugin exists: the reader wants
+ * one doubt cleared in a few seconds, not a second essay.
+ * @param body - request body from the browser half.
+ * @returns the mode.
+ */
+export function modeOf(body) {
+  return body?.mode === 'explain' ? 'explain' : 'minimal'
+}
+
+/**
  * Compose the single user message the model answers from. Everything the model
  * may see about the main conversation is here, bounded and quoted, so the reply
  * can stay about one passage.
  * @param body - request body from the browser half.
  * @returns the message text.
  */
-function composePrompt(body) {
+export function composePrompt(body) {
   const english = body.locale === 'en'
   const question = clip(body.question, LIMITS.question).trim()
   const quoted = clip(body.quoted, LIMITS.quoted).trim()
   const context = clip(body.context, LIMITS.context).trim()
   const history = Array.isArray(body.history) ? body.history.slice(-LIMITS.historyTurns) : []
+  const minimal = modeOf(body) === 'minimal'
 
   const rules = english
-    ? [
-      'You are the assistant beside a conversation the reader is in the middle of reading.',
-      'Answer only the specific thing being asked about. Lead with the conclusion, then only the explanation needed to trust it.',
-      'Be short: at most 120 words unless the question genuinely needs a list or a code snippet.',
-      'Do not restate the passage, do not summarise the main conversation, do not offer next steps, do not use tools.',
-      'If the passage does not contain enough to answer, say exactly what is missing instead of guessing.',
-    ]
-    : [
-      '你是在主对话旁边回答读者疑问的助手，读者正在读中间那段回答。',
-      '只回答被问到的这一处：先给结论，再给支撑结论所必需的解释。',
-      '要短：除非问题确实需要列表或代码，否则不超过 200 字。',
-      '不要复述原文，不要总结主对话，不要给后续建议，不要使用任何工具。',
-      '如果给出的片段不足以回答，就直接说不确定、还缺什么，不要编。',
-    ]
+    ? minimal
+      ? [
+        'You are the assistant beside a conversation the reader is in the middle of reading.',
+        'Answer only the specific thing being asked about, in as few words as it takes: the conclusion first, then at most one sentence of why.',
+        'Hard limit: 60 words. Go over it only for a code snippet or a list the answer genuinely needs. No preamble, no headings, no summary.',
+        'Do not restate the passage, do not summarise the main conversation, do not offer next steps, do not use tools.',
+        'If the passage does not contain enough to answer, say in one line what is missing instead of guessing.',
+      ]
+      : [
+        'You are the assistant beside a conversation the reader is in the middle of reading.',
+        'Answer only the specific thing being asked about: the conclusion first, then the reasoning needed to trust it.',
+        'Stay short: at most 120 words unless the question genuinely needs a list or a code snippet.',
+        'Do not restate the passage, do not summarise the main conversation, do not offer next steps, do not use tools.',
+        'If the passage does not contain enough to answer, say exactly what is missing instead of guessing.',
+      ]
+    : minimal
+      ? [
+        '你是在主对话旁边回答读者疑问的助手，读者正在读中间那段回答。',
+        '只回答被问到的这一处，用最少的字：先给结论，再用最多一句说明为什么。',
+        '硬上限 60 字。只有代码片段或确实需要列表时才可超出。不要寒暄、不要小标题、不要总结。',
+        '不要复述原文，不要总结主对话，不要给后续建议，不要使用任何工具。',
+        '如果给出的片段不足以回答，就用一句话说缺什么，不要编。',
+      ]
+      : [
+        '你是在主对话旁边回答读者疑问的助手，读者正在读中间那段回答。',
+        '只回答被问到的这一处：先给结论，再给支撑结论所必需的解释。',
+        '要短：除非问题确实需要列表或代码，否则不超过 200 字。',
+        '不要复述原文，不要总结主对话，不要给后续建议，不要使用任何工具。',
+        '如果给出的片段不足以回答，就直接说不确定、还缺什么，不要编。',
+      ]
 
   const parts = [rules.join('\n')]
 
@@ -236,7 +265,7 @@ export function apply(ctx) {
         ...(typeof body.sessionId === 'string' && body.sessionId !== '' ? { sessionId: body.sessionId } : {}),
         messages: [{ role: 'user', content: [{ type: 'text', text: composePrompt(body) }] }],
         temperature: 0.3,
-        maxTokens: 1200,
+        maxTokens: modeOf(body) === 'minimal' ? 600 : 1200,
         signal: controller.signal,
       })
 

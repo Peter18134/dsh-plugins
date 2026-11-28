@@ -77,6 +77,10 @@ window.__ModuleLoader__.load({
         failed: '没有回答成功',
         noModel: '当前没有可用模型。',
         quoting: '已带入选中片段，补上你的问题即可。',
+        modeMinimal: '极简',
+        modeMinimalHint: '默认：只给结论，最短作答（60 字内）',
+        modeExplain: '展开',
+        modeExplainHint: '结论 + 必要解释，稍微长一点（200 字内）',
       },
       en: {
         entry: 'Side question',
@@ -97,6 +101,10 @@ window.__ModuleLoader__.load({
         failed: 'The answer failed',
         noModel: 'No model is available right now.',
         quoting: 'The passage is quoted here; add your question.',
+        modeMinimal: 'Brief',
+        modeMinimalHint: 'Default: the conclusion only, in as few words as it takes (under 60 words)',
+        modeExplain: 'Explain',
+        modeExplainHint: 'Conclusion plus the reasoning that backs it (under 120 words)',
       },
     }
 
@@ -198,6 +206,21 @@ window.__ModuleLoader__.load({
   cursor: pointer;
 }
 .dsh-side-chat-head button:hover { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); }
+.dsh-side-chat-head .dsh-side-chat-mode {
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 999px;
+  padding: 0 10px;
+}
+.dsh-side-chat-head .dsh-side-chat-mode[data-active='true'] {
+  border-color: transparent;
+  background: var(--dsw-alias-brand-primary);
+  color: #fff;
+}
+.dsh-side-chat-head .dsh-side-chat-mode[data-active='true']:hover {
+  background: var(--dsw-alias-brand-primary);
+  color: #fff;
+  opacity: 0.9;
+}
 .dsh-side-chat-thread {
   flex: 1 1 auto;
   min-height: 0;
@@ -412,6 +435,31 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Load the answering mode. Brief is the default: this panel exists to clear
+     * one doubt fast, so the longer answer is the exception the reader opts into.
+     * @returns `minimal` or `explain`.
+     */
+    function loadMode() {
+      try {
+        return window.localStorage.getItem('dsh.side-chat.mode.v1') === 'explain' ? 'explain' : 'minimal'
+      } catch (_unavailable) {
+        return 'minimal'
+      }
+    }
+
+    /**
+     * Persist the answering mode.
+     * @param mode - `minimal` or `explain`.
+     */
+    function saveMode(mode) {
+      try {
+        window.localStorage.setItem('dsh.side-chat.mode.v1', mode)
+      } catch (_unavailable) {
+        // A blocked storage keeps the choice for this page only.
+      }
+    }
+
+    /**
      * Read one SSE frame list from a buffered response chunk.
      * @param buffer - unparsed text so far.
      * @returns the parsed payloads and the remaining buffer.
@@ -570,6 +618,7 @@ window.__ModuleLoader__.load({
         const [thread, setThread] = useState(() => loadThread(sessionId))
         const [draft, setDraft] = useState('')
         const [busy, setBusy] = useState(false)
+        const [mode, setMode] = useState(loadMode)
         const context = useRef({ quoted: '', context: '' })
         const handledAt = useRef(-1)
         const scrollRef = useRef(null)
@@ -639,6 +688,7 @@ window.__ModuleLoader__.load({
                 // Routing identity for providers that require one (the side
                 // question belongs to the conversation it came from).
                 sessionId: typeof sessionId === 'string' ? sessionId : undefined,
+                mode,
                 locale: String(typeof navigator === 'undefined' ? '' : navigator.language).toLowerCase().startsWith('zh') ? 'zh' : 'en',
               }),
             })
@@ -678,7 +728,7 @@ window.__ModuleLoader__.load({
             abortRef.current = null
             setBusy(false)
           }
-        }, [busy, draft, patchLast, thread])
+        }, [busy, draft, mode, patchLast, thread])
 
         const stop = () => {
           if (abortRef.current !== null) abortRef.current.abort()
@@ -707,11 +757,25 @@ window.__ModuleLoader__.load({
         return h('div', { className: 'dsh-side-chat-panel' },
           h('div', { className: 'dsh-side-chat-head' },
             h('span', null, t('tabTitle')),
-            h('button', {
-              type: 'button',
-              title: t('clear'),
-              onClick: () => { setThread([]); context.current = { quoted: '', context: '' } },
-            }, t('clear'))),
+            h('span', { style: { display: 'flex', alignItems: 'center', gap: '6px' } },
+              h('button', {
+                type: 'button',
+                className: 'dsh-side-chat-mode',
+                'data-active': mode === 'minimal' ? 'true' : 'false',
+                'data-mode': mode,
+                'aria-pressed': mode === 'minimal' ? 'true' : 'false',
+                title: mode === 'minimal' ? t('modeMinimalHint') : t('modeExplainHint'),
+                onClick: () => {
+                  const next = mode === 'minimal' ? 'explain' : 'minimal'
+                  setMode(next)
+                  saveMode(next)
+                },
+              }, mode === 'minimal' ? t('modeMinimal') : t('modeExplain')),
+              h('button', {
+                type: 'button',
+                title: t('clear'),
+                onClick: () => { setThread([]); context.current = { quoted: '', context: '' } },
+              }, t('clear')))),
           h('div', { className: 'dsh-side-chat-thread', ref: scrollRef }, list),
           h('div', { className: 'dsh-side-chat-composer' },
             h('textarea', {

@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Side question · 侧边提问",
-    "description": "When a sentence in a long answer stops making sense, select it and press the 在侧边提问 chip that appears below: the right sidebar opens a question panel with that passage already quoted, and you only add the question. It is not an agent — one call to the model you already selected, streamed back in seconds, about exactly that passage. The main thread keeps its answer however many passages you ask about. The chip is this plugin's own overlay, so DSH's selection bar and any other selection plugin keep working. Note: the question, the quoted passage, and the answer it came from are sent to your configured model provider; the side thread itself stays in this browser. With the plugin off the entries disappear and stored threads remain on this machine.",
+    "description": "When a sentence in a long answer stops making sense, select it and press the 在侧边提问 chip that appears below: the right sidebar opens a question panel with that passage already quoted, and you only add the question. Brief mode is the default: the conclusion plus at most one sentence, under 60 words; the panel can switch to Explain (under 120 words). It is not an agent — one call to the model you already selected, streamed back in seconds, about exactly that passage. The main thread keeps its answer however many passages you ask about. The chip is this plugin's own overlay, so DSH's selection bar and any other selection plugin keep working. Note: the question, the quoted passage, and the answer it came from are sent to your configured model provider; the side thread itself stays in this browser. With the plugin off the entries disappear and stored threads remain on this machine.",
     "detail": "docs/DETAIL.md"
   }
 }
