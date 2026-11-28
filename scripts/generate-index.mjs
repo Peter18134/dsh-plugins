@@ -57,11 +57,6 @@ const PLUGINS = [
     keywords: ['sticky', 'notes', 'sidebar', 'todo', 'memo', '便签', '灵感'],
   },
   {
-    dir: 'dsh-side-chat',
-    category: 'assistant',
-    keywords: ['side chat', 'side branch', 'branch', 'fork', 'rightbar', 'right sidebar', 'side conversation', '侧边对话', '分叉', '支线', '右侧栏'],
-  },
-  {
     dir: 'dsh-usage-stats',
     category: 'insight',
     keywords: ['usage', 'tokens', 'cost', 'statistics', 'dashboard', 'resources', 'cpu', 'memory', 'disk', 'cleanup', '用量', '成本', '资源', '内存', '磁盘', '清理'],
