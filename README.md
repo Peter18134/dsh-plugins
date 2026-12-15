@@ -83,6 +83,7 @@ DSH `0.2.2` 的这条命令会在安装依赖后**自动把组合包加入 profi
 
 - 测试环境：Windows 11；`dsh-completion-notify` / `dsh-sticky-wall` 在 **DSH Desktop 0.2.2-rc.1 / rc.5** 上验证，`dsh-selective-memory` 在 **DSH Desktop 0.3.0-rc.2** 上验证。
 - `dsh-selective-memory` 0.2.0 通过 59 项自动测试（Host、HTTP 面板、客户端注册与样式约束）和 DSH Desktop `0.3.0-rc.2` 的真实界面验证；详见 [docs/VERIFICATION.md](docs/VERIFICATION.md)。
+- `dsh-selective-memory` 0.2.0 已发布到 GitHub，并以固定 commit 的 GitHub 来源安装到当前 desktop profile（`application: applied`，安装目录为真实包副本而非本地 link）；索引把该插件固定到包含 `./host` 子路径导出的 `62ab899` 提交。
 - 每个插件都在隔离的临时 profile 中用 DSH 自己的运行时完成过「安装 → 组合 → 启动 → 客户端 bundle 提供」全链路验证，详见 [docs/VERIFICATION.md](docs/VERIFICATION.md)。
 - 更低版本的 DSH 缺少部分 API（如 `settings.general.item`、`conversation.view` 等插槽），未做兼容，可能无法加载；升级 DSH 后建议先看 [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)。
 - 全部插件不依赖第三方 npm 包，也不需要编译；没有 `node_modules`。

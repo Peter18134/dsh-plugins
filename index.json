@@ -5,8 +5,8 @@
     "zh": "stuPETER12138 的 DSH 插件集"
   },
   "description": {
-    "en": "Personal DeepSeek Harness web plugins: task notifications and a sticky-note wall.",
-    "zh": "自用的 DeepSeek Harness Web 插件集：任务通知与便签墙。"
+    "en": "Personal DeepSeek Harness web plugins: task notifications, a sticky-note wall, and selective memory with a sidebar management panel.",
+    "zh": "自用的 DeepSeek Harness Web 插件集：任务通知、便签墙与带侧栏管理面板的选择性记忆。"
   },
   "metadata": {
     "categories": {
@@ -57,11 +57,11 @@
       "versions": [
         {
           "version": "2.0.0",
-          "publishTimestamp": 1797321014,
+          "publishTimestamp": 1797327200,
           "source": {
             "type": "git",
             "url": "https://github.com/stuPETER12138/dsh-plugins",
-            "commit": "e7cd5c5a6e4e4abb7f96eadc66a6cc0d07b22437",
+            "commit": "62ab89945b1bf1e2520a26fbf6d3c7f477bf09fe",
             "path": "dsh-completion-notify"
           }
         }
@@ -99,12 +99,54 @@
       "versions": [
         {
           "version": "3.0.0",
-          "publishTimestamp": 1797321014,
+          "publishTimestamp": 1797327200,
           "source": {
             "type": "git",
             "url": "https://github.com/stuPETER12138/dsh-plugins",
-            "commit": "e7cd5c5a6e4e4abb7f96eadc66a6cc0d07b22437",
+            "commit": "62ab89945b1bf1e2520a26fbf6d3c7f477bf09fe",
             "path": "dsh-sticky-wall"
+          }
+        }
+      ]
+    },
+    {
+      "name": "@local/dsh-selective-memory",
+      "title": {
+        "en": "Selective memory",
+        "zh": "选择性记忆"
+      },
+      "description": {
+        "en": "Selective memory that stays off by default. The left-sidebar panel reviews candidates, draft reflections, and conflicts; searches and filters the library; pins or deletes memories; creates memory spaces; and shows session policies, injections, and audit events.",
+        "zh": "默认不记、默认不带的选择性记忆。左侧栏管理面板可审核候选、草稿反思与冲突，筛选和搜索记忆库，置顶或删除记忆，创建记忆空间，并查看会话策略、注入记录与审计事件。"
+      },
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzNiAzNiIgd2lkdGg9IjM2IiBoZWlnaHQ9IjM2IiByb2xlPSJpbWciIGFyaWEtbGFiZWw9IlNlbGVjdGl2ZSBtZW1vcnkiPgogIDxkZWZzPgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJzbS1jYXJkLWZpbGwiIHgxPSI4IiB5MT0iOSIgeDI9IjI3IiB5Mj0iMzAiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIj4KICAgICAgPHN0b3Agb2Zmc2V0PSIwIiBzdG9wLWNvbG9yPSIjN0M4REY3Ii8+CiAgICAgIDxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzRDNUNENiIvPgogICAgPC9saW5lYXJHcmFkaWVudD4KICA8L2RlZnM+CiAgPHJlY3QgeD0iMTEuMyIgeT0iNi4yIiB3aWR0aD0iMTguOSIgaGVpZ2h0PSIyMi43IiByeD0iNC42IiBmaWxsPSIjQkNDOEZGIi8+CiAgPHJlY3QgeD0iNi44IiB5PSI5LjIiIHdpZHRoPSIyMS4yIiBoZWlnaHQ9IjIxLjIiIHJ4PSI0LjgiIGZpbGw9InVybCgjc20tY2FyZC1maWxsKSIvPgogIDxwYXRoIGQ9Ik0xMS4xIDE1LjFoOC44TTExLjEgMTloNC44IiBmaWxsPSJub25lIiBzdHJva2U9IiNGRkZGRkYiIHN0cm9rZS13aWR0aD0iMiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBvcGFjaXR5PSIwLjkiLz4KICA8cGF0aCBkPSJtMTUuMiAyNC43IDIuNiAyLjYgNS40LTUuNyIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjRkZGRkZGIiBzdHJva2Utd2lkdGg9IjIuNCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+Cjwvc3ZnPgo=",
+      "author": "stuPETER12138",
+      "homepage": "https://github.com/stuPETER12138/dsh-plugins/tree/main/dsh-selective-memory",
+      "repository": {
+        "url": "https://github.com/stuPETER12138/dsh-plugins",
+        "directory": "dsh-selective-memory"
+      },
+      "metadata": {
+        "category": "assistant",
+        "keywords": [
+          "memory",
+          "selective-memory",
+          "sqlite",
+          "sidebar",
+          "记忆",
+          "选择性记忆",
+          "记忆管理"
+        ]
+      },
+      "versions": [
+        {
+          "version": "0.2.0",
+          "publishTimestamp": 1797327200,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/stuPETER12138/dsh-plugins",
+            "commit": "62ab89945b1bf1e2520a26fbf6d3c7f477bf09fe",
+            "path": "dsh-selective-memory"
           }
         }
       ]

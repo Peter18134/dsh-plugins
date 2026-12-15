@@ -963,3 +963,33 @@ browser-observations.json、driver.log、orchestrator.log、10 张截图）。
 - macOS `osascript` 与 Linux `notify-send` 分支沿用 1.0 的写法，未在真实系统上跑过。
 - 常驻助手在 Windows 上约占 65 MB 私有内存；空闲 3 分钟退出是默认值，机器极紧时可调小 `deliver.js` 的 `IDLE_MS`。
 - `index.json` 仍固定在此前的提交上；要让市场安装到 2.0.0，需要先提交插件代码，再执行 `node scripts/generate-index.mjs` 并提交索引。
+
+## 增量记录 · dsh-selective-memory 0.2.0（2026-12-15）
+
+- 验证环境：DSH Desktop `0.3.0-rc.2`（Electron 44）、Windows 11、系统 Node `26.15.0`（单测）、pnpm `11.28.5`（Desktop 内置）。
+- 插件内容：本地 SQLite 选择性记忆、五类记忆、会话级读写闸门，以及左侧栏「记忆」管理面板。
+- 自动测试：`npm test --prefix dsh-selective-memory` → **59 pass / 0 fail**（Host 语义 26、策略/检索 20、反思/巩固 5、接线/HTTP 面板 5、客户端注册与主题约束 3）。
+- 仓库校验：更新索引与生成器后 `node scripts/verify-repo.mjs` → **3 plugins / 215 checks / 0 failures / 0 warnings**。
+
+### 实际界面验证（Desktop 0.3.0-rc.2）
+
+- 左侧栏出现「记忆」入口；主面板有「待审核 / 记忆库 / 记忆空间 / 活动记录」四个页签，有待审核项时默认先打开「待审核」，否则打开「记忆库」。
+- 真实走通：候选批准与拒绝（确认弹层）、反思标记争议、删除确认、置顶 / 取消置顶、搜索与空筛选态、长正文完整显示、新建空间及非法 ID 内联校验、立即巩固及结果提示、右上角刷新。
+- 英文界面、浅色 / 深色主题分别切换检查；浅色与深色都只使用 `--dsw-*` 主题令牌。独立 UI/UX 评审后修复了大库上限提示、`NOT_FOUND` 后刷新、拒绝文案、无障碍反馈、长正文截断和空间 ID 校验问题。
+- 以 502 条临时记忆验证超过 500 条时页面提示「仅加载最近 500 条，共 502 条；更早的记忆未参与搜索与筛选」；验证后临时记忆、空间、策略与日志均已清理，原数据库恢复为空记忆库。
+
+### GitHub 发布与远程安装
+
+- 发布流程：`feat(selective-memory)` 提交 `10b5ebb` 推送到 `stuPETER12138/dsh-plugins` 的 `main`；随后发现长驻 Host 重装同名包时会沿用旧的入口 namespace，因此在 `62ab899` 用包的 `./host` 显式子路径导出加载 Host 半，并让 `verify-repo` 接受包与包子路径模块名。
+- 索引：`node scripts/generate-index.mjs` 生成的 `index.json` 固定到 **`62ab89945b1bf1e2520a26fbf6d3c7d477bf09fe`**（完整 40 位）的 `dsh-selective-memory` 目录，版本 `0.2.0`；三个插件的索引条目各有本地化标题、描述与内联图标。
+- 本机安装：先用 `plugin_manager remove_bundle` 移除原有的 `link:D:/GitHub/dsh-plugins/dsh-selective-memory`，再用固定 commit 的 GitHub Git spec 调用 `plugin_manager install_bundle`：
+  `git+ssh://git@github.com/stuPETER12138/dsh-plugins.git#62ab89945b1bf1e2520a26fbf6d3c7d477bf09fe&path:/dsh-selective-memory`
+  返回 `bundle: @local/dsh-selective-memory`、`version: 0.2.0`、`application: applied`、`warnings: []`。
+- 本机结果：profile `package.json` 记录 `github:stuPETER12138/dsh-plugins#62ab89945b1bf1e2520a26fbf6d3c7d477bf09fe&path:/dsh-selective-memory`；`pnpm-lock.yaml` 解析为 `codeload.github.com/.../tar.gz/62ab899...` 的 GitHub 归档；`node_modules/@local/dsh-selective-memory` 是真实安装目录（不是 link），其 `cordis.patch.yml` / `package.json` 与发布的 commit 一致。原工作区目录没有被这次安装删除。
+- 安装后复核：`sidebar.panellist` 出现 `selective-memory` occupant；`memory_*` 工具恢复可用；打开「记忆」面板能读到本机记忆库（0 条记忆、`profile` 空间、2 条原有会话策略保持原样）。
+
+### 残余说明
+
+- 本机访问 GitHub HTTPS Git 时常被重置，因此发布推送用 SSH remote，安装 spec 用 SSH 形式；pnpm 最终把依赖规范化为 `github:...#<commit>&path:/...` 并从 GitHub 的 commit tarball 拉取。插件市场索引仍按 format 1 记录标准 HTTPS Git 来源，`pinnedGitOrigin` 会比较为同一 GitHub 源。
+- 本次没有重启 DSH Desktop；插件页当前长驻实例的清单显示仍缓存为旧的包名/默认图标，而直接用 DSH 的 `readPluginMeta('@local/dsh-selective-memory', ...)` 可读到新的中英标题、描述和图标。重启 DSH 后应由宿主重新读取，本次未验证重启后的显示。
+- 未在 macOS / Linux 上实测；未验证其他 DSH 0.3.0 预发布版本或 0.2.2。
