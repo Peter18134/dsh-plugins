@@ -1,0 +1,73 @@
+{
+  "name": "@local/dsh-selective-memory",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Selective cross-session memory for DeepSeek Harness: default-off, explicit opt-in per session, five memory kinds, and a left-sidebar management panel.",
+  "type": "module",
+  "main": "index.js",
+  "author": {
+    "name": "stuPETER12138",
+    "url": "https://github.com/stuPETER12138"
+  },
+  "homepage": "https://github.com/stuPETER12138/dsh-plugins/tree/main/dsh-selective-memory",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/stuPETER12138/dsh-plugins.git",
+    "directory": "dsh-selective-memory"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "memory",
+    "selective-memory",
+    "sqlite",
+    "sidebar",
+    "记忆",
+    "选择性记忆"
+  ],
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./panel": "./panel.js",
+    "./schema.sql": "./schema.sql",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "panel.js",
+    "cordis.patch.yml",
+    "schema.sql",
+    "src",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=24.0.0",
+    "dsh": ">=0.3.0-alpha.1 <0.4.0-0"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/schemastery": "^3.20.0"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/schemastery": {
+      "optional": true
+    }
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
+    }
+  },
+  "scripts": {
+    "test": "node test/p1.test.mjs && node test/p2.test.mjs && node test/p3.test.mjs && node test/wiring.test.mjs && node test/client.test.mjs"
+  }
+}

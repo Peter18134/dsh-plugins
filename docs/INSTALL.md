@@ -9,6 +9,8 @@
 | 运行时 | Node `24.21.0`，pnpm `11.28.5`（Desktop 自带） |
 | 插件依赖 | 无第三方 npm 依赖、无需构建 |
 
+> `dsh-selective-memory` 0.2.0 需要 DSH Desktop `0.3.0-rc.2`（已在该版本实测）；它不适用于只含 0.2.2 API 的旧版 DSH。其余两个插件在 0.2.2-rc.5 上验证。
+
 > 插件在 DSH 的 Host 进程内以本机代码运行，权限与你当前用户相同。只安装你信任来源的插件。
 
 ## 先选一种安装方式
@@ -74,6 +76,7 @@ DSH 的**插件索引**是一份 JSON 清单，列出可安装的组合包及其
    ```text
    D:\github\dsh-plugins\dsh-completion-notify
    D:\github\dsh-plugins\dsh-sticky-wall
+   D:\github\dsh-plugins\dsh-selective-memory
    ```
 
 3. 打开 DSH Desktop → 左侧栏 **插件** → 右上角 **添加插件**。
@@ -124,6 +127,7 @@ dsh plugin --profile myprofile add "link:D:\github\dsh-plugins\dsh-sticky-wall"
 2. **对应入口出现**：
    - `dsh-completion-notify`：设置 → 通用 → 「任务完成与等待确认通知」一行（开关、测试通知、「更多设置」里的类别开关 / 静音时段 / 投递健康 / 最近通知）。
    - `dsh-sticky-wall`：左侧栏「便签墙」；任意页面按 `⌘/Ctrl + Shift + K` 浮出记录框；点便签正文在与记录框同一个对话框里编辑；「未完成 / 已完成」两个页签可完成与恢复。3.0.0 起选中文字不再出现插件的收藏浮条。
+   - `dsh-selective-memory`：左侧栏「记忆」；有待审核项时先打开「待审核」，否则打开「记忆库」，可在四个页签里审核、搜索、置顶 / 删除、新建空间、查看注入日志并立即巩固。会话级开关仍用 `/memory` 命令。
 3. 功能本身正常使用（每个插件的 README 有「验证生效」小节）。
 
 仓库里还有一份隔离环境的自动化验证记录：[docs/VERIFICATION.md](VERIFICATION.md)。
@@ -160,6 +164,7 @@ dsh plugin --profile <profile> remove @local/dsh-xxx
 | --- | --- |
 | `dsh-completion-notify` | Host：`$DSH_HOME/cache/dsh-completion-notify/prefs.json`（开关、类别、静音时段、授权提醒分钟数；原子写入，写失败时插件用内存态并在设置行提示）。浏览器：1.0 的键 `dsh.completion-notify.v1` 会被读取一次转到偏好文件后删除；「最近通知」只在 Host 内存，重启清空 |
 | `dsh-sticky-wall` | 浏览器 `localStorage` 键 `dsh.sticky-wall.notes.v1`（全部便签，3.0.0 起每条含 `done` / `doneAt`）与 `dsh.sticky-wall.prefs.v1`（上次选择的纸色与页签）；2.0.0 及更早留下的 `dsh.sticky-wall.bookmarks.v1` 3.0.0 不再读写，可按需删除。快捷键本身由 DSH 的快捷键服务保存，不在插件数据里 |
+| `dsh-selective-memory` | Host：`$DSH_HOME/dsh-selective-memory/memory.db`（全部记忆、候选、空间、策略、注入与审计记录）；浏览器：`localStorage` 键 `dsh.selective-memory.last-consolidation.v1`（仅上次手动巩固的摘要）。卸载插件不会自动删除这些数据 |
 
 浏览器数据可在 DSH 页面用开发者工具清除对应 key；缓存目录直接删除即可（下次打开面板会重建）。
 

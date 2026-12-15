@@ -1,0 +1,4 @@
+# Selective memory bundle: one row.
+- insert:
+    - id: dsh-selective-memory
+      name: '@local/dsh-selective-memory'

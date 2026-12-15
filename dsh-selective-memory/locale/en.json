@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Selective memory",
+    "description": "Selective memory that stays off by default. The left-sidebar panel reviews candidates, draft reflections, and conflicts; searches and filters the library; pins or deletes memories; creates memory spaces; and shows session policies, injections, and audit events."
+  }
+}

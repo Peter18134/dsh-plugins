@@ -53,6 +53,11 @@ const PLUGINS = [
     category: 'interface',
     keywords: ['sticky', 'notes', 'sidebar', 'todo', 'memo', '便签', '灵感'],
   },
+  {
+    dir: 'dsh-selective-memory',
+    category: 'assistant',
+    keywords: ['memory', 'selective-memory', 'sqlite', 'sidebar', '记忆', '选择性记忆', '记忆管理'],
+  },
 ]
 
 function die(message) {
@@ -183,8 +188,8 @@ function main() {
       zh: 'stuPETER12138 的 DSH 插件集',
     },
     description: {
-      en: 'Personal DeepSeek Harness web plugins: task notifications and a sticky-note wall.',
-      zh: '自用的 DeepSeek Harness Web 插件集：任务通知与便签墙。',
+      en: 'Personal DeepSeek Harness web plugins: task notifications, a sticky-note wall, and selective memory with a sidebar management panel.',
+      zh: '自用的 DeepSeek Harness Web 插件集：任务通知、便签墙与带侧栏管理面板的选择性记忆。',
     },
     metadata: { categories: CATEGORIES },
     plugins,
