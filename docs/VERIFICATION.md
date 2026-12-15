@@ -10,7 +10,14 @@
 >
 > **2026-11-25 更新**：`dsh-gamepad-voice` 与 `dsh-agent-memory` 已从本仓库移除（插件源码与索引条目均已删除）。
 > 下文中涉及这两个插件的内容仅作历史存档；`dsh-gamepad-voice` 的 1.0.0 / 1.1.0 增量验证记录已随插件一并删除。
-> 当前仓库为 3 个插件（completion-notify、sticky-wall、usage-stats），其余结论继续有效。
+> 当时仓库为 3 个插件（completion-notify、sticky-wall、usage-stats），其余结论继续有效。
+>
+> **2026-11-28 更新**：`dsh-completion-notify` 重写为 2.0.0，验证记录见文末
+> 「增量记录 · dsh-completion-notify 2.0.0」；上文 1.0.0 的结论仅作历史存档。
+>
+> **2026-12-15 更新**：`dsh-usage-stats` 已从本仓库移除（插件源码、索引条目与 `scripts/storage-audit.mjs` 均已删除）。
+> 下文涉及它的内容仅作历史存档。当前仓库为 2 个插件（completion-notify、sticky-wall）。
+
 
 本文件记录本仓库插件的实测结果（2026-11-07 首次验证时仓库为 5 个插件）：每个插件都走完了「静态校验 → 安装 → 组合 → Host 启动 → client bundle 提供」
 全链路，并按发布路径（插件市场索引、GitHub 子目录 git 安装）补充了验证。
@@ -18,7 +25,7 @@
 - 验证日期：2026-11-07
 - 验证对象：本仓库 `main` 上插件目录（对应提交 `417bb5c`）；`index.json` 固定在 `417bb5c`，索引提交为 `6fc08e3`（其后新增的提交仅包含本文档与 `scripts/verify-install.ps1`，不涉及插件内容）
 - 验证方式：**隔离 DSH_HOME + 临时 profile + 本机 DSH Desktop 自带 CLI**，未登录、未联网安装、未触碰真实 `~/.dsh`
-- 结果：**当时 5 个插件全部 PASS**（`dsh-style-studio` 已移除，其余中 completion-notify、sticky-wall、usage-stats 仍是当前插件）；`index.json` 通过 DSH 真实校验器；GitHub 子目录 git 安装实测通过
+- 结果：**当时 5 个插件全部 PASS**（`dsh-style-studio` 已移除，其余中 completion-notify、sticky-wall 仍是当前插件）；`index.json` 通过 DSH 真实校验器；GitHub 子目录 git 安装实测通过
 - 一键复跑：`pwsh -File scripts/verify-install.ps1`（见 [复现](#复现步骤)）
 
 ## 结果汇总
@@ -416,8 +423,8 @@ pwsh -File scripts/verify-install.ps1
 #   可指定本机 CLI / 临时目录：
 pwsh -File scripts/verify-install.ps1 -DshCli 'D:\Software\DeepseekHarness\resources\runtime\cli\bin\dsh.cmd' -TempHome "$env:TEMP\dsh-verify-manual"
 
-# 3) 单元测试
-node --test dsh-usage-stats/test/host.test.mjs
+# 3) 单元测试（直接执行测试文件；测试运行器会起子进程，受限环境里会 EPERM）
+node dsh-completion-notify/test/core.test.mjs
 
 # 4) 索引校验（需从 app.asar 抽出 @deepseek-ai/dsh-plugin-market-index 与 semver 后 import）
 #    parseMarketIndex(JSON.parse(fs.readFileSync('index.json')), '<index raw URL>')
@@ -677,9 +684,282 @@ Host 自检（`node --test dsh-usage-stats/test/host.test.mjs`，临时 home，�
 - 本机 `desktop` profile 未重启 DSH：Host 半仍是 2.3.0 的旧载荷，页面刷新后新面板会提示「Host 端还是旧版本」，重启后即恢复。
 - 整应用内存只在 Windows 上取（`tasklist`），其它平台退化为 Host 进程数字并在面板注明；浅色主题未单独截图，面板只用 `--dsw-*` token。
 
+## 增量验证：dsh-usage-stats 4.0.0 换数据源（2026-11-26）
+
+验证对象只有 `dsh-usage-stats`，其余插件与上面的记录相同。
+
+**改了什么**：从「自己解析会话日志」改成「读 DSH 已经持久化的会话投影」，并据此删掉整条自建缓存与扫描链路。
+
+- Token / 成本：改用 `sessionProjectionCache.cachedSnapshot(header, ['tokenUsage','title','modelSelection','sessionStats'])`（已存会话，同步零 I/O）与 `sessionProjections.snapshot(session, …)`（运行中会话），不再 `open()` 任何日志、不再 `sessionQuery.readSession()`、不再写 `$DSH_HOME/cache/dsh-usage-stats/`。
+- 计价：去掉峰谷（投影里没有调用时间），按标准价；整个会话按它最后使用的模型计价。
+- 资源：去掉 `tasklist` 子进程与整应用内存，只保留 `process.cpuUsage()` / `process.memoryUsage()` / `os`。
+- 路由：`GET /dsh-usage-stats?days=` + `POST /dsh-usage-stats/cleanup`；删掉 `GET …/cleanup`；载荷改为 `contract: 4`。
+- 面板：去掉日历热力图（无每日数据），改为「汇总 / 资源 / 模型 / 会话 / 可回收空间」五段；会话行加成本占比条；颜色改用 Theme 实际存在的 14 个 token。
+
+**验证环境**：本次改动的机器上没有 `dsh` CLI（`Get-Command dsh` 为空），且会话沙箱禁止带管道 stdio 的子进程，因此**没有执行隔离实例 E2E**。实际执行的是下面三层。
+
+| 层 | 做法 | 结果 |
+| --- | --- | --- |
+| 静态 | `node --check index.js / storage.js / client.js` | PASS |
+| Host 单测 | `node dsh-usage-stats/test/host.test.mjs`（临时 `DSH_HOME` + 假投影 + 假 HTTP 请求） | 13/13 PASS，196 ms |
+| 真实数据对账 | 用本机真实 `storages/session_projcache`（379 条记录）按同一套视图与聚合离线复算 | 见下 |
+
+Host 单测覆盖：载荷聚合（合计 = 会话之和 = 模型之和、排序、`unmeasured`）、窗口过滤（按会话最后写入，运行中会话恒计入）、兜底定价与配置覆盖、缺少投影缓存 → `available:false, reason:"no-projection-cache"`、有缓存无 `tokenUsage` → `no-token-usage`、回环闸（非回环 peer / 伪造 `Host` / 跨站 `Origin` 一律 403）、方法闸（405）、删除闸（未确认 / 空 ids / 超 500 / 近期 / 未知 / 运行中一律拒绝且目录不变；合法确认只删目标目录）。
+
+**真实数据对账**（`node tmp/simulate-host.mjs`，读真实投影缓存 + 会话目录 mtime）：
+
+| 口径 | 4.0.0 离线复算（379 会话） | 旧版 3.0.0 路由（同一时刻，扫描未完成时） |
+| --- | --- | --- |
+| 会话数 | 379 | 343（`scan.scanned 300/379`） |
+| Token 合计 | 4,710,811,280 | 4,409,601,526 |
+| 输入 / 输出 / 缓存读 | 138,896,186 / 27,267,984 / 4,544,647,110 | 127,962,504 / 24,480,792 / 4,257,468,230 |
+| 预估成本 | $220.02 | $172.53（含 36 个会话未扫完；旧版按峰谷价，偏低） |
+| 模型调用 | 24,418（Σ `sessionStats.steps`） | 22,562（Σ assistant 消息，扫描未完成） |
+
+两侧同轨：会话数、Token 与调用次数都随扫描进度同比例；成本差主要来自「旧版峰谷价 + 已扫完的 343 个会话」与「新版标准价 + 全部 379 个会话」，符合预期，且在 README 的已知限制里写明。
+
+**真实数据的路由冒烟**（`node tmp/smoke-real.mjs`，把真实 `$DSH_HOME` 填进假的服务表后调用 `apply()` 注册的两个 handler）：
+
+| 项 | 结果 |
+| --- | --- |
+| 会话 / 归档 id | 379 / 179 |
+| 首个请求（含磁盘走查） | 365 ms（其中假服务读 5.8 MB JSON 占大头） |
+| 第二个请求（热） | 2.9 ms |
+| `days=30` | 198 会话、3,548,801,666 token、$77.64、717 轮 / 16,082 次模型调用、9 个模型 |
+| `days=0` | 379 会话、4,733,046,155 token、$220.25 |
+| 不变式 | `Σ sessions = Σ models = usage.total`，`cleanup.count - candidates = more` 均成立 |
+| 磁盘 | 379 目录 / 382 文件 / 202,704,107 B，`error: null` |
+| 闸门 | 伪造 `Host` → 403；清理未知 id → 409 `not-eligible` |
+| 可回收空间 | `count 0`（本机 179 个归档会话都在 90 天内写过，与旧版 3.0.0 的 `cleanup.total.count = 0` 一致） |
+
+**性能实测**（本机，379 会话 / 382 文件 / 201.8 MB 压缩日志）：
+
+| 动作 | 旧版 3.0.0 | 4.0.0 |
+| --- | --- | --- |
+| 首次出数 | 解压全部日志，证据 `elapsedMs 6826`、`readMs 52192`；本机重扫 ≈10 s | 目录走查 57 ms（冷 85 ms）+ 内存读投影 |
+| 每 30 秒额外一次 | 重扫日志（同左） | 列表 + 磁盘各一次（≈0.15–0.4 s） |
+| 插件写入 | 355 KB `summaries.json` | 0 字节 |
+
+**残余风险与说明**：
+
+- 隔离实例 E2E（`.verify-usage-stats/`）已按新契约重写（含 `storages/session_projcache` 拷贝、`contract: 4` 不变量、`data-us-*` DOM 断言），但**本次没有执行**：需要 `dsh` CLI 与可用的子进程管道。
+- 本机 `desktop` profile 里插件是 `link:` 安装，Host 半仍是旧模块代际：**重启 DSH** 后才会加载 4.0.0；本文件不声称已看到新面板渲染。
+- `resources.js` 因为运行中的 DSH 进程占着文件句柄，本次只能改写成墓碑文件，重启后可删除。
+- 成本口径的偏差（整会话按最后模型、无峰谷）是设计取舍，已写进 README 与 API.md。
+
+## 增量验证：dsh-sticky-wall 2.0.0 重建（2026-11-26）
+
+本记录针对**工作区中的未提交变更**（插件版本 `2.0.0`，`client.js` 从 2140 行 / 104.6 KB 重写为 1497 行 / 73.0 KB）；
+验证对象只有 `dsh-sticky-wall`，其余插件与上文记录相同。
+
+**改了什么**：布局从按最短列落位的 JS 瀑布流改为 CSS 多列（`column-width:220px` / `column-gap:14px` /
+`break-inside:avoid`，不再逐张量高、不写内联坐标）；新增 `shell.overlay` 悬浮记录框与
+`sticky-wall.capture` 命令（`⌘/Ctrl + Shift + K`，走宿主 `shortcuts` 服务，可在设置里改键）；
+书签去掉精确文字 Range 还原、逐层展开与黄色定位框，改为「打开会话并通过 `loadThrough` 补齐历史后滚到那一轮」；
+编辑改为复用顶部输入框（点便签正文即进入）。localStorage 三个键与数据形状保持兼容。
+
+**方法**：沿用隔离实例 + `link:` 安装 + 无头 Edge（CDP）的方式，把 `.verify-sticky-wall/` 的契约整体重写：
+
+1. 临时 `DSH_HOME` + 出厂 `web` 模板 profile，`dsh plugin add "link:<仓库>/dsh-sticky-wall"`；
+2. `dsh --profile <临时> --port 0 --no-open` 启动隔离 Web 服务，读带 token 的地址；
+3. 页面脚本执行前种入 9 条便签（1 条「置顶且最旧」用于区分置顶优先与时间序）与 3 条书签
+   （同一会话 2 条 + 1 条 1.4.4 形状、带全部旧锚点字段的旧书签）；
+4. 断言分四组：静态（bundle 形状 / 无布局测量 / 是否提供记录框与命令）、列契约（三个视口各五项）、
+   交互（整页增删改查、置顶、搜索、快捷键记录框开→取消→保存）、书签索引（分组、轮次、展开、搜索、删除撤销）；
+5. 容差写入 `results.json.tolerances`；截图覆盖浅色 / 深色 / 三个视口 / 记录框。
+
+**结果**：`54/54` 断言通过（静态 4 + 浏览器 50），0 失败、0 跳过；`node scripts/verify-repo.mjs`
+为 3 插件 / 174 检查 / 0 失败 / 0 警告。
+
+| 视口 | 墙宽 | 列数 | 列宽 | 列间距 | 同列缝隙 | 墙高 |
+| --- | ---: | ---: | ---: | --- | --- | ---: |
+| 1400×900 | 1019px | 4 | 244.3px | 14/14/14px | 均为 14px | 310px |
+| 800×900 | 675px | 2 | 330.5px | 14px | 14px | 482px |
+| 520×900（`column-width` 切到 180px） | 467px | 2 | 226.5px | 14px | 14px | 581px |
+| 回到 1400×900 | 1019px | 4 | 244.3px | 14/14/14px | 均为 14px | 310px |
+
+- 列契约逐视口验证：列数与 `floor((墙宽 + 14) / (最小列宽 + 14))` 一致、同列宽度一致、列间距 14±1px、
+  每列首卡贴顶、同列相邻卡片缝隙 14±1px（无网格空洞）、任意两卡不重叠、卡片不越出墙宽；`.sw-wall`
+  无内联高度，卡片无 `position:absolute`，视口缩小时列数单调不增。
+- 快捷键记录框：`Ctrl+Shift+K` 打开且 textarea 自动聚焦、底部提示「Ctrl + Shift + K 随时记录」
+  （键帽取自 `shortcuts.catalog`）；`Esc` 关闭且不新增；`Enter` 保存后框关闭、新便签排第一、
+  localStorage 同步。整页侧：`Ctrl+Enter` 新增、置顶/取消置顶、搜索（命中 / 清空 / 空状态）、
+  点正文进入编辑并保存、删除后撤销。
+- 书签：2 个分组（会话标题 + 「2 条 / 1 条」）、未知会话回落到「未知会话」、轮次显示「第 2 / 5 / 7 轮」、
+  长书签提供「展开」、按正文搜索、删除后撤销；控制台 0 错误、0 未捕获异常；深色主题
+  `body[data-ds-dark-theme]` 生效。
+- 首轮实跑先暴露了两个问题并已修：静态契约 `S4` 把注释里提到的 API 当成调用（改为只匹配调用形状）；
+  书签「展开」原用字符数阈值判断截断，长文本仍可能被误判（改为量自身的 `scrollHeight`，
+  即唯一保留的一处布局读取，不参与墙的排列）。
+
+**证据**（临时目录，未提交，已被 `.gitignore` 的 `.verify-*/` 覆盖）：
+`.verify-sticky-wall/evidence/20261126-171451-rebuild3/`（results.json、layout-snapshots.json、
+browser-observations.json、driver.log、orchestrator.log、8 张截图）。
+
+**残余风险与说明**：
+
+- 书签跳转**没有被断言**：fixture 里的会话 ID 在临时 profile 中不存在，`openSession` 无对象可开；
+  分组 / 轮次 / 搜索 / 删除有断言，跳转本身仍需在真实会话上手动核对一次。
+- 快捷键与宿主已注册的组合（`session.search` 的 `Mod+K`、右侧栏的 `Mod+Shift+B` 等）不冲突；
+  若日后被占用，注册会抛错并被插件捕获，其余功能照常，只是少了键盘入口。
+- `index.json` 仍固定在 1.4.4 的提交上；要让市场安装到 2.0.0，需要先提交代码再执行
+  `node scripts/generate-index.mjs` 并提交索引。
+- 本机 `desktop` profile 是 `link:` 安装，刷新页面即可加载新的浏览器半；本记录未重启 DSH Desktop。
+
 ## 结论
 
-在 DSH Desktop `0.2.2-rc.1` 上，上述插件（首次验证时为 5 个，其中 `dsh-style-studio` 已于 2026-11-16 移除、`dsh-session-share` 已于 2026-11-22 移除、`dsh-gamepad-voice` 与 `dsh-agent-memory` 已于 2026-11-25 移除）均可通过真实 CLI 安装、进入 profile 组合包、由 Host 启动加载，
+在 DSH Desktop `0.2.2-rc.1` 上，上述插件（首次验证时为 5 个，其中 `dsh-style-studio` 已于 2026-11-16 移除、`dsh-session-share` 已于 2026-11-22 移除、`dsh-gamepad-voice` 与 `dsh-agent-memory` 已于 2026-11-25 移除、`dsh-usage-stats` 已于 2026-12-15 移除）均可通过真实 CLI 安装、进入 profile 组合包、由 Host 启动加载，
 并由 `/plugins` 路由提供各自的浏览器模块；仓库静态校验、插件单元测试、插件市场索引
 （真实校验器 + 已发布 raw 索引）与 GitHub 子目录 git 安装均通过。未验证项集中在**需要真实登录会话或
 桌面 UI 交互**的功能细节，不影响「可安装、可加载」的结论。
+
+## 2026-11-28 · dsh-sticky-wall 3.0.0（只做便签）
+
+3.0.0 是减法重建：会话书签整套移除，`conversation.chat.text-interaction` 不再注册，插件也不再注入
+`sessions` / `workspaces` / `uiWorkspace` / `uiConversation`；记录与编辑共用 `shell.overlay` 里的同一个对话框；
+新增「完成 / 恢复」生命周期；排序改为创建时间；每次提交先重读 localStorage 再按 id 合并；整页草稿留在内存；
+删除撤销挂在框架层（切面板不丢、连续删除合并、支持 `⌘/Ctrl+Z`）；标题 / 搜索 / 页签吸顶；相对时间每分钟刷新。
+旧版的 `dsh.sticky-wall.bookmarks.v1` 保持原样，不读、不写、不删。
+
+**环境与方法**：
+
+- DSH Desktop `0.2.2-rc.5`、Windows 11；隔离 `DSH_HOME` + 出厂 `web` 模板 profile，`dsh plugin add "link:<仓库>/dsh-sticky-wall"`；
+  真实 `~/.dsh`、运行中的 Desktop 与插件源码均未写入。
+- 复跑：`pwsh -NoProfile -File .verify-sticky-wall/e2e.ps1 -Label <名字>`（需要 `dsh` CLI 与 Edge/Chrome）。
+- 夹具：8 条未完成（1 条「置顶且最旧」，1 条没有 `done` 字段的 2.0.0 形状）、2 条已完成、1 条 2.0.0 书签记录；
+  页面脚本执行前写入 `notes.v1`、`prefs.v1` 与作为哨兵的 `bookmarks.v1`。
+- 断言：静态 6 项 + 浏览器 63 项，共 **69 项全部 PASS**，0 失败、0 跳过；编排层 7 项全部 PASS。
+  `node scripts/verify-repo.mjs` 当时为 4 插件 / 229 检查 / 0 失败 / 0 警告；随后仓库移除了 `dsh-side-chat`，
+  本次复跑为 3 插件 / 186 检查 / 0 失败 / 0 警告。
+
+| 视口 | 墙宽 | 列数 | 列宽 | 列间距 | 同列缝隙 | 墙高 |
+| --- | ---: | ---: | ---: | --- | --- | ---: |
+| 1400×900 | 1019px | 4 | 244.3px | 14/14/14px | 均为 14px | 297px |
+| 800×900 | 675px | 2 | 330.5px | 14px | 14px | 474px |
+| 520×900（`column-width` 切到 180px） | 467px | 2 | 226.5px | 14px | 14px | 584px |
+| 回到 1400×900 | 1019px | 4 | 244.3px | 14/14/14px | 均为 14px | 297px |
+
+- 列契约逐视口验证：列数与 `floor((墙宽 + 14) / (最小列宽 + 14))` 一致、同列宽度一致、列间距 14±1px、
+  每列首卡贴顶、同列相邻卡片缝隙 14±1px（无网格空洞）、任意两卡不重叠、卡片不越出墙宽；`.sw-wall`
+  无内联高度，卡片无 `position:absolute`，视口缩小时列数单调不增。
+- 记录与编辑：`Ctrl+Shift+K` 打开「记录便签」且 textarea 聚焦，底部键帽为 `Ctrl` / `Shift` / `K`（`+` 作为分隔符）；
+  `Esc` 关闭且不新增；`Enter` 保存后对话框关闭、新便签排第一、localStorage 同步。点卡片正文打开「编辑便签」
+  并预填原文，`Ctrl+Enter` 保存、`Esc` 取消且草稿不落盘；有改动时点遮罩不会关闭对话框。
+- 墙与生命周期：`Ctrl+Enter` 新增、置顶 / 取消置顶、搜索（命中 / 清空 / 空状态）、跨架搜索提示与跳转、
+  删除撤销、完成 → 已完成后位于 Done 架首位 → 恢复回墙面；完成与恢复都带撤销提示。
+- 删除撤销的耐久性：删一条后切到「插件」页，撤销条仍在并可点击，撤销后的便签回到墙面；连续删两条合并成
+  「2 条便签已删除」的一次撤销；`Ctrl+Z` 也能触发当前撤销。
+- 布局与发现性：`.sw-bar` 在 520×500 视口滚动 240px 后距容器顶部 0px；完成勾常驻 24px；色块命中区 24px。
+- 草稿与并发：在整页输入框写一段草稿，切到「插件」页再回「便签墙」，草稿仍在且没有写进 localStorage；
+  另一个「窗口」直接写入一条便签后，本窗口再保存一条，外部便签仍在（storage 12 → 14，墙 10 → 12）。
+- 数据安全：2.0.0 的 `bookmarks.v1` 在全部交互之后逐字节未变；浅色 / 深色截图各就位，控制台 0 错误、0 未捕获异常。
+- **深色模式**：暗色 token 实测 `bg-base #151517`、`layer-1 #232324`、`layer-2 #2c2c2e`。旧实现把纸色 14%
+  混进 layer-2，彩度只剩约 0.02，整墙像灰泥；而且深色黄 `#5D4300` 与橙 `#653D1C` 色相只差约 25°，
+  看起来是同一种棕。现在六种纸色各有一块用 OKLCH 定值、再固化成 hex 的深色纸：黄 `#685400`、
+  橙 `#602C1C`、粉 `#643843`、蓝 `#2E496A`、绿 `#2C513B`、紫 `#4C3E6C`。黄与橙色相差约 58°，
+  亮度也差一档（黄 L≈0.45、橙 L≈0.36），不会再糊成同色。边框是同色 34% 发丝线；
+  时间与卡片操作从 tertiary 提到 secondary；整页输入框混 10% 当前纸色，对话框混 8% 并抬到 layer-2。
+  `W18c` 用 canvas 把计算色解析回 sRGB 后计算 WCAG 对比度：正文最低 **7.03:1**、时间最低 **4.88:1**。
+  截图 `08-notes-dark.png`、`09-capture-dark.png`、`10-done-dark.png`。
+
+**本轮实跑修掉的问题**：
+
+1. `shortcuts.catalog` 的 `keys` 把 `+` 也作为元素返回；逐键渲染会把它画成键帽，空态文案还会拼出重复加号。
+   改为把 `+` 当分隔符渲染，并归一化空态文本。
+2. 编辑对话框最初用「有没有取消按钮」推断记录 / 编辑模式，导致记录对话框沿用「修改这条便签…」占位符；
+   改为显式 `editing` 属性。
+3. 记录对话框原先 `autoFocus`，会把「打开前的焦点」记成对话框自己的 textarea，关闭时无法把焦点还给卡片；
+   改为在 layout effect 里先记录旧的 `activeElement`、再聚焦并写入初始草稿。
+4. 验证脚本自身把「未完成数」当成 localStorage 总数断言，捕获保存一项误报；改为记录打开前的存储长度。
+
+**独立 UI/UX 审查后的修正**（审查基于截图与源码，未接管实时浏览器）：
+
+5. **删除撤销会丢**：原实现把撤销条放在便签墙组件里，删两条再切面板就再也找不回。把提示条移到
+   `shell.overlay` 的常驻组件，删除进入框架级数组；连续删除合并为一次撤销，提示条 6 秒后才过期，
+   `⌘/Ctrl+Z` 在非输入框焦点时等价于点撤销。
+6. **卡片静止时没有操作**：空态让人点「完成」，但完成按钮只在悬停时出现。把完成 / 恢复勾常驻卡片右上角，
+   置顶 / 复制 / 删除仍在悬停或键盘聚焦时出现。
+7. **点遮罩会静默丢草稿**：改为「有改动时点遮罩不关闭」，Esc / 关闭按钮才是明确的放弃；新增 `W12d`。
+8. **长墙工具条会滚走**：标题、搜索、页签包进 `position: sticky` 的 `.sw-bar`，新增 `W20` 在 520×500
+   视口滚动 240px 后断言吸顶。
+9. **相对时间会冻结**：便签墙挂载期间加一个 60 秒的分钟刻度，离开面板即停。
+10. **色块点击区偏小**：色块按钮从 16px 扩到 24px，内部仍是 16px 纸片；`W4` 断言计算样式为 24px。
+11. **生命周期动作后焦点丢失**：完成 / 删除 / 恢复后把焦点交给相邻卡片；提示条支持 `Ctrl+Z`（`W13g`）。
+12. **深色模式发灰、黄橙不分**：见上。纸色不再和近黑底做低比例混合，而是每色一块 OKLCH 定值的深色纸；
+    黄偏金、橙偏锈，色相拉开约 58°、亮度差一档；时间 / 操作提亮、输入框与对话框带所选纸色；
+    新增 `W18c-dark-contrast` 断言。
+
+**证据**（临时目录，未提交，已被 `.gitignore` 的 `.verify-*/` 覆盖）：
+`.verify-sticky-wall/evidence/20261129-235145-400-dark-paper-5/`（results.json、layout-snapshots.json、
+browser-observations.json、driver.log、orchestrator.log、10 张截图）。
+
+**残余风险与说明**：
+
+- 本机 `desktop` profile 是 `link:` 安装，浏览器半刷新页面即可加载新的 `client.js`；本记录**没有重启**
+  DSH Desktop，也没有在真实 `desktop` profile 的侧栏里点过 3.0.0 的面板。
+- 「另一个窗口写入」是用页面脚本直接写 localStorage 模拟的，没有真的开第二个浏览器窗口，
+  也没有断言 `storage` 事件的同步路径（合并写入本身已断言）。
+- 删除撤销仍只有 6 秒；过期后不可恢复。跨面板、连续删除、`Ctrl+Z` 已断言，但没有「回收站」。
+- 60 秒分钟刻度没有单独断言（等待一分钟的测试成本不划算），只由代码路径与截图时间文本覆盖。
+- 独立 UI/UX 审查基于 2026-11-28 的截图与源码，不是实时浏览器；它提出的 8 条里，列优先阅读顺序只做了
+  文档说明（README 的「列优先」与创建时间排序），没有改动布局。
+- 剪贴板被拒、快捷键组合冲突、输入法组合键三条降级 / 守卫分支没有单独断言，只经过代码审阅。
+- 2.0.0 的旧书签数据保持原样但不再展示，也没有迁移入口；确认不需要后需手动删除该键。
+- 草稿只在内存里保留：切面板不丢已断言，刷新页面会丢属于设计取舍，没有断言。
+- 英语界面、macOS 键帽、首次使用的空态与 500 条满墙没有截图级验证；深色 Done 架已截图
+  （`10-done-dark.png`），但深色下编辑对话框的「已填充 + 长文本」状态没有单独截图。
+- 深色对比度只对当前打开的卡片做了断言（Done 架未单独测）；深色纸是冻结的 hex，不随主题 token 变化，
+  在极端自定义主题下仍是这六块纸色。黄 / 橙的分离是设计取舍：深黄天然接近橄榄，橙色必须压暗偏红才拉得开。
+- `index.json` 仍固定在此前的提交上；要让市场安装到 3.0.0，需要先提交代码，再执行
+  `node scripts/generate-index.mjs` 并提交索引。
+
+## 增量记录 · dsh-completion-notify 2.0.0
+
+- 验证日期：2026-11-28
+- 对象：`dsh-completion-notify` 2.0.0（按「检测 / 判断 / 投递 / 偏好」四层重写：`index.js` 接线、`core.js` 纯决策、`deliver.js` 平台通道、`client.js` 设置行）
+- 环境：DSH Desktop `0.2.2-rc.5`、CLI `D:\Software\DeepseekHarness\resources\runtime\cli\bin\dsh.cmd`、Windows 11、Node 24.21.0 / pnpm 11.28.5
+- 方法：纯函数与接线测试 + 仓库静态校验 + 隔离 `DSH_HOME` / 临时 profile 的安装与启动 + 隔离实例上对真实路由发请求 + 本机 Windows 通知通道的直接测量
+
+### 自动化结果
+
+| 层 | 命令 | 结果 |
+| --- | --- | --- |
+| 纯决策核心 | `node dsh-completion-notify/test/core.test.mjs` | **29 pass / 0 fail**（约 20 ms）：9 种结束原因的分类、偏好归一化与 1.0 迁移、静音时段（同日 / 跨午夜 / 边界）、决策顺序、去重键（含「完成紧接授权」的回归）、突发合并、CJK 宽度截断、标签回退链、中英文案、`Tag`/`Group` 身份 |
+| Host 接线 | `node dsh-completion-notify/test/host.test.mjs` | **15 pass / 0 fail**（约 81 ms）：事件→投递、焦点抑制只作用于完成类、去重、合并摘要、授权提醒可被 `approval/decided` 取消、提问瀑布必须 `next()`、回环 / Origin / 方法 / 体积 / 非法 JSON 的拒绝、偏好落盘与回读、迁移只应用一次、测试通知返回真实耗时、英文页面得到英文通知、销毁释放通道；**性能门槛**：5000 条无关会话事件 **4.98 ms**（门槛 100 ms） |
+| 仓库静态校验 | `node scripts/verify-repo.mjs` | 3 plugins / **186 checks / 0 failure / 0 warning** |
+| 隔离安装 | `pwsh -File scripts/verify-install.ps1 -ProfileName verify-notify2` | **30 checks / 0 failure**：`link:` 安装 2.0.0、组合包选择、`--dump-config` 出现 `id=completion-notify`、Web 服务启动、`__DSH_BOOT__` 列出模块、`/plugins/…client.js` 返回 200（30649 B，本地 30564 B + 85 B sourceMappingURL）、日志无加载错误 |
+
+### 隔离实例上的真实调用（`dsh --profile e2e --port 0 --no-open`）
+
+| 调用 | 结果 |
+| --- | --- |
+| `GET /completion-notify` | 200，返回默认偏好（9 个类别、静音时段关闭、提醒 3 分钟）、`prefsExists:false`、健康 `{mode:"idle",os:"unknown"}` |
+| `POST {op:"test"}`（冷） | `ok:true`，**461 ms**，健康转为 `{mode:"warm",os:"enabled"}` |
+| `POST {op:"test"}`（热） | `ok:true`，**13 ms** |
+| `POST {op:"client.state"}` | GET 快照的 `clients` 变为 1 |
+| `POST {op:"prefs.set"}` | 返回 `revision:1`、`persisted:true`；`$DSH_HOME/cache/dsh-completion-notify/prefs.json` 出现且内容为归一化后的模型（含 `quietHours.from:"23:30"`、`categories.subagent:true`） |
+| `recent` | 两条测试记录，带各自耗时（461 / 13 ms） |
+
+### Windows 通知通道的直接测量（本机）
+
+| 项 | 结果 |
+| --- | --- |
+| 1.0 的冷启动基线（每条通知） | 约 613 ms：324 ms 进程 + 约 220 ms `Add-Type` 编译 P/Invoke + 17 ms WinRT + 9 ms `Show`；峰值约 70 MB |
+| 2.0 常驻助手：首条 | 489–523 ms（进程启动 + WinRT 装载 + 首条 `Show`） |
+| 2.0 常驻助手：之后每条 | **8 ms**（三次独立测量：8 / 8 / 13） |
+| 同 `Tag`/`Group` | 请求返回 `ok`，通知中心里只保留一条（替换而非堆叠） |
+| `Setting` 判定 | 助手在 `ready` 与每条 `done` 里回传 `setting`（0=启用、1=系统禁用），隔离实例实测为 `enabled` |
+| 空闲退出 | 把空闲窗口设为 4 s 后，6 s 时状态回到 `idle`、进程消失；再次发通知重新拉起约 500 ms |
+| stdinEOF 退出 | 关闭 stdin 后 **66 ms** 退出（宿主正常销毁的路径） |
+| 宿主被强杀 | `taskkill /F` 宿主后 5 s 内助手消失（无孤儿进程） |
+| 无 `Add-Type` 是否可行 | 可行：桌面端的 Start 菜单快捷方式已注册 `electron.app.DeepSeek Harness`，运行期不再声明 AUMID 也能弹窗 |
+
+### 残余风险与说明
+
+- 本机 `desktop` profile 是 `link:` 安装：**本轮没有重启 DSH Desktop**。已运行的 Host 仍是 1.0.0 的代码；重启后才会加载 2.0.0 的 `index.js` / `core.js` / `deliver.js`，浏览器半刷新页面即可。
+- 真实会话的「跑完 / 等待授权 / 等待回答 / 后台任务」事件**没有在本轮触发**：隔离实例没有模型凭据与会话，桌面端的真实事件又被尚未重启的 1.0.0 Host 占用。事件到投递这一段由 `host.test.mjs` 用真实事件形状覆盖，路由与通知通道由隔离实例覆盖。
+- 通知的**视觉**（横幅布局、通知中心里的替换效果、点击是否把 DSH 带到前台）只做了进程级验证，没有截图级断言。
+- 专注助手 / 勿扰 / 锁屏下的表现未实测；插件不读取这些状态（见 README 的「已知限制」）。
+- macOS `osascript` 与 Linux `notify-send` 分支沿用 1.0 的写法，未在真实系统上跑过。
+- 常驻助手在 Windows 上约占 65 MB 私有内存；空闲 3 分钟退出是默认值，机器极紧时可调小 `deliver.js` 的 `IDLE_MS`。
+- `index.json` 仍固定在此前的提交上；要让市场安装到 2.0.0，需要先提交插件代码，再执行 `node scripts/generate-index.mjs` 并提交索引。

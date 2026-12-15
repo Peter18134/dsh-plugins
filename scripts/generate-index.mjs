@@ -36,9 +36,6 @@ const CATEGORIES = {
   interface: {
     title: { en: 'Interface', zh: '界面增强' },
   },
-  insight: {
-    title: { en: 'Insights', zh: '数据洞察' },
-  },
 }
 
 /**
@@ -55,11 +52,6 @@ const PLUGINS = [
     dir: 'dsh-sticky-wall',
     category: 'interface',
     keywords: ['sticky', 'notes', 'sidebar', 'todo', 'memo', '便签', '灵感'],
-  },
-  {
-    dir: 'dsh-usage-stats',
-    category: 'insight',
-    keywords: ['usage', 'tokens', 'cost', 'statistics', 'dashboard', 'resources', 'cpu', 'memory', 'disk', 'cleanup', '用量', '成本', '资源', '内存', '磁盘', '清理'],
   },
 ]
 
@@ -191,8 +183,8 @@ function main() {
       zh: 'stuPETER12138 的 DSH 插件集',
     },
     description: {
-      en: 'Personal DeepSeek Harness web plugins: notifications, sticky notes with session bookmarks, and usage statistics with resources.',
-      zh: '自用的 DeepSeek Harness Web 插件集：任务通知、便签墙与会话书签、用量与资源统计。',
+      en: 'Personal DeepSeek Harness web plugins: task notifications and a sticky-note wall.',
+      zh: '自用的 DeepSeek Harness Web 插件集：任务通知与便签墙。',
     },
     metadata: { categories: CATEGORIES },
     plugins,

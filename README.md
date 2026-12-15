@@ -8,9 +8,8 @@
 
 | 插件 | 包名 / 版本 | 功能 | 在 DSH 里从哪里用 |
 | --- | --- | --- | --- |
-| [dsh-completion-notify](dsh-completion-notify/README.md) | `@local/dsh-completion-notify` · 1.0.0 | 会话跑完任务、出错、中断，或卡在等你授权/回答时，由 DSH 主进程弹出**操作系统通知**，标题写明是哪个会话 | 设置 → 通用 → 通知开关（+ 测试按钮） |
-| [dsh-sticky-wall](dsh-sticky-wall/README.md) | `@local/dsh-sticky-wall` · 1.4.4 | 左侧栏的**便签墙**：随手记灵感、置顶、搜索、六种便签纸颜色，支持撤销删除；长短不一的便签按最短列**交错紧密排列**（瀑布流）。还能选中会话文字**收藏为书签**，按会话索引、搜索、复制与删除，**点书签跳回原文字**，会话归档后书签自动消失 | 左侧栏「便签墙」+ 会话选中文字浮条 |
-| [dsh-usage-stats](dsh-usage-stats/README.md) | `@local/dsh-usage-stats` · 3.0.0 | **用量与资源**面板：本机会话日志算出的 Token 用量与估算成本、一格一天的日历热力图、DSH 的 CPU / 内存 / 磁盘占用，以及「已归档 + 90 天未写」旧会话的**可回收空间清单**（预览 → 勾选 → 二次确认才删除） | 左侧栏「用量与资源」 |
+| [dsh-completion-notify](dsh-completion-notify/README.md) | `@local/dsh-completion-notify` · 2.0.0 | 会话跑完任务、出错、中断，卡在等你授权/回答，或后台任务结束时，由 DSH 主进程弹出**操作系统通知**，标题写明是哪个会话；可按类别开关、设静音时段、合并突发通知、给未处理的授权补一条提醒，并在设置里看到投递状态与最近记录 | 设置 → 通用 → 「任务完成与等待确认通知」（开关 + 测试通知 + 更多设置） |
+| [dsh-sticky-wall](dsh-sticky-wall/README.md) | `@local/dsh-sticky-wall` · 3.0.0 | 左侧栏的**便签墙**：任何页面按 `⌘/Ctrl + Shift + K` 就能浮出记录框，Enter 就把想法落到墙上；整页负责找回、置顶、六种纸色、搜索、编辑与撤销删除，长短不一的便签用浏览器原生多列紧密排列。处理完的便签点「完成」收进「已完成」，不占墙面、随时可恢复。**只做便签**：不关联会话，也不再收藏会话文字 | 左侧栏「便签墙」+ 全局快捷键 |
 
 ## 安装
 
@@ -64,7 +63,7 @@
 
 在 DSH 对话里直接说：
 
-> 把 `D:\github\dsh-plugins\dsh-usage-stats` 安装到当前 profile 并启用。
+> 把 `D:\github\dsh-plugins\dsh-completion-notify` 安装到当前 profile 并启用。
 
 Agent 会调用插件管理器完成同样的「安装 + 启用」流程（需要 danger-full-access 或一次审批）。
 
@@ -86,9 +85,8 @@ DSH `0.2.2` 的这条命令会在安装依赖后**自动把组合包加入 profi
 ## 安全与隐私
 
 - 不收集遥测，不上传会话内容。
-- `dsh-usage-stats` 只读取本机 `$DSH_HOME/sessions` 下的会话日志，只在 `$DSH_HOME/cache/dsh-usage-stats/` 写一份统计缓存；它唯一会写会话目录的操作，是你在「可回收空间」里勾选并二次确认后删除已归档的旧日志（删除前 Host 会重新校验归档状态与 90 天窗口）。
-- `dsh-completion-notify` 只调用本机系统通知命令（Windows PowerShell / macOS `osascript` / Linux `notify-send`）。
-- `dsh-sticky-wall` 是纯前端插件，数据存在浏览器 `localStorage`。
+- `dsh-completion-notify` 只调用本机系统通知通道：Windows 上是一个按需启动、空闲退出、随宿主 stdin 结束的 PowerShell 助手（WinRT toast，~65 MB 常驻、单条 ~10 ms），macOS / Linux 用 `osascript` / `notify-send`；偏好写在 `$DSH_HOME/cache/dsh-completion-notify/prefs.json`。
+- `dsh-sticky-wall` 是纯前端便签插件，数据存在浏览器 `localStorage`；3.0.0 起不再读取或写入会话书签数据。
 - 插件页/索引安装时，pnpm 会访问 npm 源；索引安装还会访问 GitHub。这是 DSH 安装插件的正常网络行为。
 
 ## 仓库结构
@@ -97,7 +95,6 @@ DSH `0.2.2` 的这条命令会在安装依赖后**自动把组合包加入 profi
 dsh-plugins/
 ├─ dsh-completion-notify/   # 每个插件：独立的 package.json + cordis.patch.yml + 源码 + README
 ├─ dsh-sticky-wall/
-├─ dsh-usage-stats/
 ├─ index.json               # DSH 插件市场索引（format 1），供「发现」标签使用
 ├─ docs/
 │  ├─ INSTALL.md            # 安装 / 升级 / 卸载 / 排错
@@ -107,7 +104,6 @@ dsh-plugins/
 │  └─ VERIFICATION.md       # 在 DSH 0.2.2-rc.1 / rc.5 上的实测记录
 ├─ scripts/
 │  ├─ generate-index.mjs    # 重新生成 index.json
-│  ├─ storage-audit.mjs     # 离线预览用量插件的可回收空间清单（dry run）
 │  ├─ verify-repo.mjs       # 仓库静态校验
 │  └─ verify-install.ps1    # 隔离 profile 安装/启动验证
 ├─ LICENSE                  # MIT
@@ -125,13 +121,12 @@ node scripts/generate-index.mjs   # 需要提交后重新生成索引
 
 ## English
 
-Three personal [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) web plugins, each an independent package (`@local/dsh-*`), verified on **DSH Desktop 0.2.2-rc.1 / rc.5** (each plugin's README states the version it was tested on).
+Two personal [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) web plugins, each an independent package (`@local/dsh-*`), verified on **DSH Desktop 0.2.2-rc.1 / rc.5** (each plugin's README states the version it was tested on).
 
 | Plugin | What it does |
 | --- | --- |
-| `dsh-completion-notify` | OS notifications (task finished / errored / waiting for approval or answer) sent by the DSH host, titled with the session. |
-| `dsh-sticky-wall` | A sticky-note wall in the left sidebar: capture, pin, search, undo delete; notes of any height tile tightly in staggered columns. Selected conversation text can be bookmarked into a per-session index — searchable, copyable, and a bookmark jumps back to its text; bookmarks disappear when the session is archived. |
-| `dsh-usage-stats` | **Usage & Resources** in the left sidebar: token usage and estimated cost with a calendar heatmap, DSH's CPU / memory / disk footprint, and a reclaimable-space list of archived sessions untouched for 90 days — preview, select, confirm, then delete. |
+| `dsh-completion-notify` | OS notifications (task finished / errored / waiting for approval or answer / background job done) sent by the DSH host, titled with the session, with per-category switches, quiet hours, burst digests, an approval reminder, delivery health, and recent history. |
+| `dsh-sticky-wall` | A notes-only sticky wall in the left sidebar, plus `⌘/Ctrl + Shift + K` anywhere to capture a note with Enter; the browser's own multi-column layout packs notes of any height. The wall handles search, pinning, six paper colors, editing in a shared dialog, and undoable deletes; handled notes move to a Done shelf and can be restored. No session coupling and no chat bookmarks. |
 
 **Install (offline):** clone this repo, open **Plugins → Add plugin** in DSH Desktop, and paste the absolute path of one plugin folder (for example `D:\github\dsh-plugins\dsh-sticky-wall`). Install and enable it, then repeat for the others.
 

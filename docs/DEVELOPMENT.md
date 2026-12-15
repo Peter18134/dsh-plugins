@@ -14,7 +14,7 @@ dsh-plugins/
 │  ├─ locale/en.json|zh.json  # 插件管理页展示用的标题/描述（meta.title/meta.description）
 │  ├─ icon.svg                # 插件卡片图标
 │  ├─ README.md               # 面向用户的功能、安装、使用说明
-│  └─ test/ ...               # 可选：单元测试（usage-stats 有）
+│  └─ test/ ...               # 可选：单元测试（completion-notify 有）
 ├─ index.json                 # 由 scripts/generate-index.mjs 生成的插件市场索引
 ├─ docs/                      # 安装、兼容性、开发、验证文档
 └─ scripts/                   # 校验、索引生成、安装验证脚本
@@ -27,7 +27,7 @@ dsh-plugins/
 ```jsonc
 {
   "name": "@local/dsh-sticky-wall",
-  "version": "1.2.0",
+  "version": "3.0.0",
   "type": "module",
   "main": "index.js",
   "exports": {
@@ -63,7 +63,7 @@ dsh-plugins/
       config: {}          # 可选：该行插件配置，会传给 apply(ctx, config)
 ```
 
-一行 = 插件的一个 Host 条目。`id` 必须在整个 profile 里唯一；`name` 必须是包名（或包内子路径模块）。插件若需要可配置参数（如 `dsh-usage-stats` 的价格表），在 `config` 下写默认值，并在 README 里说明如何覆盖。
+一行 = 插件的一个 Host 条目。`id` 必须在整个 profile 里唯一；`name` 必须是包名（或包内子路径模块）。插件若需要可配置参数（如价目表、清理窗口），在 `config` 下写默认值，并在 README 里说明如何覆盖。
 
 ### 3. Host 半 `index.js`
 
@@ -71,7 +71,7 @@ dsh-plugins/
 
 - 入口要**容错**：插件加载失败不应让整个 profile 崩溃；`apply` 内部用 `try/catch` 包住可失败的操作，并 `ctx.logger` 记录。
 - HTTP 路由只允许回环访问（校验 peer 地址 / `Host` / `Origin`），响应加 `cache-control: no-store`，不在插件目录写文件。
-- 大量计算放到需要时再做（例如 `dsh-usage-stats` 首次打开面板才扫描日志），不要阻塞 Host 启动。
+- 大量计算放到需要时再做（例如第一次请求时才走查磁盘，且结果记忆 30 秒），不要阻塞 Host 启动；能用宿主已有的派生数据（如 `ctx.sessionProjections` / `ctx.sessionProjectionCache`）就不要重新解析会话日志。
 
 ### 4. 浏览器半 `client.js`
 
@@ -131,11 +131,13 @@ $cli = 'D:\Software\DeepseekHarness\resources\runtime\cli\bin\dsh.cmd'
 
 ### 单元测试
 
-插件都没有构建步骤，`client.js` 就是源文件。目前带测试的是 `dsh-usage-stats`，直接跑 Node 自带的测试运行器：
+插件都没有构建步骤，`client.js` 就是源文件。目前带单元测试的是 `dsh-completion-notify`。直接运行测试文件本身：
 
 ```powershell
-node --test dsh-usage-stats/test/host.test.mjs
+node dsh-completion-notify/test/core.test.mjs
 ```
+
+（`node --test dsh-completion-notify/test/core.test.mjs` 也行，但测试运行器会给每个文件起子进程；在禁止管道 stdio 的受限环境里会以 `EPERM` 失败，直接执行文件则是在当前进程内跑。）
 
 测试是隔离的：Host 测试自建临时 `DSH_HOME`，不读真实 `~/.dsh`。
 
@@ -154,7 +156,7 @@ node --test dsh-usage-stats/test/host.test.mjs
 
    ```powershell
    node scripts/verify-repo.mjs
-   node --test dsh-usage-stats/test/host.test.mjs
+   node dsh-completion-notify/test/core.test.mjs
    ```
 
 3. 提交代码（**先提交插件代码**）：

@@ -74,7 +74,6 @@ DSH 的**插件索引**是一份 JSON 清单，列出可安装的组合包及其
    ```text
    D:\github\dsh-plugins\dsh-completion-notify
    D:\github\dsh-plugins\dsh-sticky-wall
-   D:\github\dsh-plugins\dsh-usage-stats
    ```
 
 3. 打开 DSH Desktop → 左侧栏 **插件** → 右上角 **添加插件**。
@@ -97,7 +96,7 @@ DSH 的**插件索引**是一份 JSON 清单，列出可安装的组合包及其
 
 在 DSH 对话中直接说：
 
-> 把 `D:\github\dsh-plugins\dsh-usage-stats` 安装到当前 profile 并启用。
+> 把 `D:\github\dsh-plugins\dsh-sticky-wall` 安装到当前 profile 并启用。
 
 Agent 会调用 `plugin_manager` 的安装操作，效果与方式 B 相同（安装依赖并选中组合包）。该工具在当前会话权限为 danger-full-access、或你批准了那一次调用时可用。
 
@@ -123,9 +122,8 @@ dsh plugin --profile myprofile add "link:D:\github\dsh-plugins\dsh-sticky-wall"
 
 1. **插件页 → 已安装插件**：能看到对应组合包卡片，行状态为运行中（开关为开）。若显示异常，卡片/详情页会给出原因。
 2. **对应入口出现**：
-   - `dsh-completion-notify`：设置 → 通用 → 通知行。
-   - `dsh-sticky-wall`：左侧栏「便签墙」；会话里选中文字时出现「收藏」浮条。
-   - `dsh-usage-stats`：左侧栏「用量与资源」。
+   - `dsh-completion-notify`：设置 → 通用 → 「任务完成与等待确认通知」一行（开关、测试通知、「更多设置」里的类别开关 / 静音时段 / 投递健康 / 最近通知）。
+   - `dsh-sticky-wall`：左侧栏「便签墙」；任意页面按 `⌘/Ctrl + Shift + K` 浮出记录框；点便签正文在与记录框同一个对话框里编辑；「未完成 / 已完成」两个页签可完成与恢复。3.0.0 起选中文字不再出现插件的收藏浮条。
 3. 功能本身正常使用（每个插件的 README 有「验证生效」小节）。
 
 仓库里还有一份隔离环境的自动化验证记录：[docs/VERIFICATION.md](VERIFICATION.md)。
@@ -160,9 +158,8 @@ dsh plugin --profile <profile> remove @local/dsh-xxx
 
 | 插件 | 数据位置 |
 | --- | --- |
-| `dsh-completion-notify` | 浏览器 `localStorage` 键 `dsh.completion-notify.v1`（通知开关 `enabled`；「发送测试通知」不落盘） |
-| `dsh-sticky-wall` | 浏览器 `localStorage` 键 `dsh.sticky-wall.notes.v1`（全部便签）、`dsh.sticky-wall.bookmarks.v1`（会话书签）与 `dsh.sticky-wall.prefs.v1`（上次选择的纸色与页签） |
-| `dsh-usage-stats` | 缓存文件 `$DSH_HOME/cache/dsh-usage-stats/summaries.json`；插件配置在 profile 的 `cordis.patch.yml` 里 `usage-stats` 行（价目、清理窗口、资源采样） |
+| `dsh-completion-notify` | Host：`$DSH_HOME/cache/dsh-completion-notify/prefs.json`（开关、类别、静音时段、授权提醒分钟数；原子写入，写失败时插件用内存态并在设置行提示）。浏览器：1.0 的键 `dsh.completion-notify.v1` 会被读取一次转到偏好文件后删除；「最近通知」只在 Host 内存，重启清空 |
+| `dsh-sticky-wall` | 浏览器 `localStorage` 键 `dsh.sticky-wall.notes.v1`（全部便签，3.0.0 起每条含 `done` / `doneAt`）与 `dsh.sticky-wall.prefs.v1`（上次选择的纸色与页签）；2.0.0 及更早留下的 `dsh.sticky-wall.bookmarks.v1` 3.0.0 不再读写，可按需删除。快捷键本身由 DSH 的快捷键服务保存，不在插件数据里 |
 
 浏览器数据可在 DSH 页面用开发者工具清除对应 key；缓存目录直接删除即可（下次打开面板会重建）。
 
@@ -177,7 +174,7 @@ dsh plugin --profile <profile> remove @local/dsh-xxx
 大多数是路径填错：要填**某个插件文件夹本身**（里面直接有 `package.json`），不是仓库根目录，也不是压缩包文件。
 
 **Q3：报「local path must be absolute」/找不到路径。**
-请使用 Windows 绝对路径（如 `D:\github\dsh-plugins\dsh-usage-stats`），或以 `link:` 开头的绝对路径；不要用 `.`、`..`、`~`、环境变量。
+请使用 Windows 绝对路径（如 `D:\github\dsh-plugins\dsh-sticky-wall`），或以 `link:` 开头的绝对路径；不要用 `.`、`..`、`~`、环境变量。
 
 **Q4：安装时无法访问 GitHub / 一直超时。**
 方式 A 依赖 GitHub 可达（插件版本固定在 GitHub commit 上）。改用方式 B 的本地文件夹安装即可完全离线，无需任何 GitHub 连接。
@@ -203,8 +200,5 @@ git config --file $env:GIT_CONFIG_GLOBAL url."ssh://git@github.com/".insteadOf "
 **Q8：通知不弹出。**
 Windows 的系统通知/专注助手会拦截横幅，检查系统设置；`dsh-completion-notify` 的 README 有逐项排查。
 
-**Q9：`dsh-usage-stats` 第一次打开很慢。**
-第一次会冷扫描本机全部会话日志（几百 MB 级别），之后有缓存秒开；详见插件 README 的「工作原理」一节。
-
-**Q10：可以一次性装全部 4 个吗？**
+**Q9：可以一次性装全部插件吗？**
 可以：方式 A 在发现页逐个点安装；方式 B 在插件页逐个粘贴路径。桌面端没有官方的「批量安装」入口，这是插件管理器的设计（一次只跑一个安装任务）。
