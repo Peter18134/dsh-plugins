@@ -1,26 +1,37 @@
 /**
  * Sticky Wall — the browser half of `@local/dsh-sticky-wall`.
  *
- * Registrations, all made through slot declarations so they survive the
- * sidebar or layout re-declaring its slots:
- *  - `sidebar.panellist` — the left-sidebar row and its icon;
- *  - `main` (key `sticky-wall`) — the notes wall / bookmark index page;
- *  - `conversation.chat.text-interaction` — the floating selection action.
+ * A sticky wall has four jobs, and nothing else belongs in it:
  *
- * Notes and bookmarks live in this browser's local storage: switching panels,
- * reloading the page, or restarting the app keeps them. Bookmarks additionally
- * remember the Session they came from; archiving that Session removes them.
- * Nothing here talks to the Host, so the Host half of the bundle is an empty
- * row.
+ *   1. catch   — a thought is captured before it evaporates;
+ *   2. keep    — it survives a reload, a restart, and a second window;
+ *   3. find    — it can be found again among everything else on the wall;
+ *   4. finish  — a handled note leaves the wall without being destroyed.
+ *
+ * Every surface below is one of those four jobs:
+ *
+ *  - `shell.overlay` — the one editor. It opens empty for capture (one
+ *    shortcut, from anywhere) and pre-filled when a card asks to be edited,
+ *    so editing never yanks the reader to another part of the page.
+ *  - `sidebar.panellist` + `main` — the wall: capture, search, pin, color,
+ *    open/done, delete with undo.
+ *
+ * The plugin owns plain text and paper colors only. It reads no Session, no
+ * Workspace, and no chat selection; it registers no text-interaction surface,
+ * so the host's own quote pill is left exactly as shipped.
+ *
+ * Layout is CSS multi-column, so the plugin never measures the DOM: no
+ * `getBoundingClientRect`, no `getComputedStyle`, no ResizeObserver, and no
+ * idle timers. Notes live in this browser's local storage under one stable
+ * key; every mutation re-reads that key and merges by id, so two windows
+ * cannot silently overwrite each other.
  *
  * Bundle format: the client module system executes only the factory below and
  * materializes it lazily. React comes from the platform module table, so this
  * file requires nothing else and declares no `dsh.client.external`.
  *
  * Styling: every color is a `--dsw-*` theme token or a `color-mix()` of a note
- * color with one. Dark mode is the palette behind `body[data-ds-dark-theme]`,
- * toggled by the theme service, so the paper tints, borders, and elevation get
- * their own values there instead of reusing the light surfaces.
+ * hue with one. Dark mode is the palette behind `body[data-ds-dark-theme]`.
  *
  * @module @local/dsh-sticky-wall/client
  */
@@ -30,18 +41,17 @@ window.__ModuleLoader__.load({
   factory: (require) => {
     const React = require('react')
     const h = React.createElement
-    const { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } = React
+    const { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } = React
 
     const NS = 'stickyWall'
     const PANEL_ID = 'sticky-wall'
+    /** One list of notes, one small preference record. */
     const NOTES_KEY = 'dsh.sticky-wall.notes.v1'
-    const BOOKMARKS_KEY = 'dsh.sticky-wall.bookmarks.v1'
     const PREFS_KEY = 'dsh.sticky-wall.prefs.v1'
-    const BOOKMARK_INTERACTION_ID = 'sticky-wall-bookmark'
-    /** The shipped quote surface this plugin replaces with a quote + bookmark bar. */
-    const QUOTE_INTERACTION_ID = 'quote'
+    /** Application command id; also the key it is listed under in Settings. */
+    const CAPTURE_ID = 'sticky-wall.capture'
     const MAX_TEXT = 4000
-    const MAX_BOOKMARKS = 300
+    const MAX_NOTES = 500
     const TOAST_MS = 6000
 
     /** Paper hues, used only inside `color-mix()`; they are not UI colors. */
@@ -54,272 +64,289 @@ window.__ModuleLoader__.load({
       purple: '#B29AF0',
       orange: '#F0A469',
     }
+    /**
+     * Dark paper, derived in OKLCH and then frozen as hex so every browser can
+     * render it. Yellow and orange get extra hue / luminance separation: dark
+     * yellow is a natural olive, so a merely tinted orange reads as the same
+     * brown; gold (#685400) against rust (#602C1C) stays two different notes.
+     */
+    const PAPER_DARK = {
+      yellow: '#685400',
+      pink: '#643843',
+      blue: '#2E496A',
+      green: '#2C513B',
+      purple: '#4C3E6C',
+      orange: '#602C1C',
+    }
 
     const STRINGS = {
       zh: {
         panel: '便签墙',
         title: '便签墙',
-        countUnit: '条便签',
-        countUnitOne: '条便签',
-        autoSaved: '便签自动保存在本机',
-        searchPlaceholder: '搜索便签',
-        searchLabel: '搜索便签',
+        search: '搜索便签',
         clearSearch: '清空搜索',
         composerPlaceholder: '记下此刻的灵感…',
+        editPlaceholder: '修改这条便签…',
         composerHint: '⌘/Ctrl + Enter 保存',
-        save: '保存便签',
-        saved: '已保存，随时回来看看',
-        emptyTitle: '还没有便签',
-        emptyBody: '在上面写下第一条灵感。便签会自动保存在本机，离开这个页面也不会丢。',
-        emptyFilteredTitle: '没有匹配的便签',
-        emptyFilteredBody: '换一个关键词，或者清空搜索看看全部便签。',
+        save: '保存',
+        saveEdit: '保存修改',
+        cancel: '取消',
+        close: '关闭',
+        capture: '记录便签',
+        editorTitleCreate: '记录便签',
+        editorTitleEdit: '编辑便签',
+        captureHint: 'Enter 保存 · Shift + Enter 换行 · Esc 关闭',
+        editHint: '⌘/Ctrl + Enter 保存 · Esc 取消',
+        captureKeyHintLabel: '随时记录',
         pin: '置顶',
         unpin: '取消置顶',
+        done: '完成',
+        restore: '恢复',
         copy: '复制',
-        copied: '便签内容已复制',
-        copyFailed: '浏览器不允许访问剪贴板',
-        edit: '编辑便签',
-        editHint: 'Ctrl + Enter 保存，Esc 取消',
-        editByDoubleClick: '双击便签即可编辑',
         delete: '删除便签',
-        deleted: '便签已删除',
-        undo: '撤销',
-        cancel: '取消',
-        saveEdit: '保存修改',
+        edit: '编辑便签',
         colorLabel: '便签颜色',
-        tabNotes: '便签',
-        tabBookmarks: '书签',
-        bookmarkCountUnit: '条书签',
-        bookmarkCountUnitOne: '条书签',
-        bookmarkHint: '在会话中选中文字，点浮出的「收藏」加入书签；点书签跳回原文字，会话归档后自动消失。',
-        bookmarkSearchPlaceholder: '搜索书签',
-        bookmarkSearchLabel: '搜索书签',
-        bookmarkEmptyTitle: '还没有书签',
-        bookmarkEmptyBody: '在会话中选中文字，点浮出的「收藏」即可加入。点书签正文可跳回原位置；会话归档后自动消失。',
-        bookmarkEmptyFilteredTitle: '没有匹配的书签',
-        bookmarkEmptyFilteredBody: '换一个关键词，或者清空搜索看看全部书签。',
-        bookmarkAdd: '收藏',
-        bookmarkAddLabel: '收藏所选文字',
-        selectionLabel: '选中文字操作',
-        bookmarkAdded: '已收藏',
-        bookmarkExists: '已在书签中',
-        bookmarkArchived: '会话已归档',
-        bookmarkFailed: '收藏失败',
-        quoteText: '引用文本',
-        bookmarkSessionUnknown: '未知会话',
-        bookmarkOpen: '打开会话',
-        bookmarkOpenFailed: '无法打开这个会话',
-        bookmarkJump: '跳到这段文字',
-        bookmarkJumpFailed: '无法跳转到这个书签的位置',
-        bookmarkTurn: '第 {n} 轮',
-        bookmarkDeleted: '书签已删除',
-        bookmarkRestoreFailed: '会话已归档，书签无法恢复',
-        bookmarkArchivedRemovedOne: '会话已归档，1 条书签已移除',
-        bookmarkArchivedRemoved: '会话已归档，{n} 条书签已移除',
-        bookmarkCopied: '书签文字已复制',
-        bookmarkCopyFailed: '浏览器不允许访问剪贴板',
-        bookmarkExpand: '展开',
-        bookmarkCollapse: '收起',
+        viewOpen: '未完成',
+        viewDone: '已完成',
+        doneHint: '完成的便签留在这里，不再占着墙面。',
+        emptyOpenTitle: '墙上还没有便签',
+        emptyOpenBody: '写下第一条想法吧。便签只保存在本机，关掉页面也不会丢。',
+        emptyOpenBodyShortcut: '按 {keys} 随时记一条，或者在上面的输入框里写下第一条。便签只保存在本机，关掉页面也不会丢。',
+        emptyOpenFilteredTitle: '没有匹配的便签',
+        emptyOpenFilteredBody: '换个关键词，或者清空搜索。',
+        emptyOpenAllDoneTitle: '墙上的便签都完成了',
+        emptyOpenAllDoneBody: '它们收在「已完成」里，随时可以恢复；也可以在上面继续写下一条。',
+        emptyDoneTitle: '还没有完成的便签',
+        emptyDoneBody: '处理完一条便签后，点卡片右上角的勾把它收进这里，随时可以恢复。',
+        emptyDoneFilteredTitle: '没有匹配的便签',
+        emptyDoneFilteredBody: '换个关键词，或者清空搜索。',
+        otherViewHint: '{view}中还有 {n} 条匹配',
+        otherViewAction: '查看{view}',
+        justNow: '刚刚',
+        minutesAgo: '{n} 分钟前',
+        todayAt: '今天 {time}',
+        yesterdayAt: '昨天 {time}',
+        createdAt: '创建于 {time}',
+        editedAt: '编辑于 {time}',
+        doneAtLabel: '完成于 {time}',
+        noteDone: '已完成',
+        noteRestored: '已恢复',
+        notesDeleted: '{n} 条便签已删除',
+        undo: '撤销',
+        copied: '已复制',
+        copyFailed: '浏览器不允许访问剪贴板',
+        storageBlocked: '本机存储不可写，这次的改动只在当前页面有效。',
+        hueYellow: '黄色',
+        huePink: '粉色',
+        hueBlue: '蓝色',
+        hueGreen: '绿色',
+        huePurple: '紫色',
+        hueOrange: '橙色',
       },
       en: {
-        panel: 'Sticky Wall',
-        title: 'Sticky Wall',
-        countUnit: 'notes',
-        countUnitOne: 'note',
-        autoSaved: 'Notes are saved on this device',
-        searchPlaceholder: 'Search notes',
-        searchLabel: 'Search notes',
+        panel: 'Sticky wall',
+        title: 'Sticky wall',
+        search: 'Search notes',
         clearSearch: 'Clear search',
-        composerPlaceholder: 'Write down the idea…',
+        composerPlaceholder: 'Write down what just came to mind…',
+        editPlaceholder: 'Edit this note…',
         composerHint: '⌘/Ctrl + Enter to save',
-        save: 'Save note',
-        saved: 'Saved — come back any time',
-        emptyTitle: 'No notes yet',
-        emptyBody: 'Write the first idea above. Notes are saved on this device, so they stay when you leave this page.',
-        emptyFilteredTitle: 'No matching notes',
-        emptyFilteredBody: 'Try another keyword, or clear the search to see every note.',
+        save: 'Save',
+        saveEdit: 'Save changes',
+        cancel: 'Cancel',
+        close: 'Close',
+        capture: 'Capture a note',
+        editorTitleCreate: 'Capture a note',
+        editorTitleEdit: 'Edit note',
+        captureHint: 'Enter to save · Shift + Enter for a new line · Esc to close',
+        editHint: '⌘/Ctrl + Enter to save · Esc to cancel',
+        captureKeyHintLabel: 'to capture',
         pin: 'Pin',
         unpin: 'Unpin',
+        done: 'Done',
+        restore: 'Restore',
         copy: 'Copy',
-        copied: 'Note copied to the clipboard',
-        copyFailed: 'The browser blocked clipboard access',
-        edit: 'Edit note',
-        editHint: 'Ctrl + Enter to save, Esc to cancel',
-        editByDoubleClick: 'Double-click a note to edit it',
         delete: 'Delete note',
-        deleted: 'Note deleted',
-        undo: 'Undo',
-        cancel: 'Cancel',
-        saveEdit: 'Save changes',
+        edit: 'Edit note',
         colorLabel: 'Note color',
-        tabNotes: 'Notes',
-        tabBookmarks: 'Bookmarks',
-        bookmarkCountUnit: 'bookmarks',
-        bookmarkCountUnitOne: 'bookmark',
-        bookmarkHint: 'Select text and choose Bookmark; open a bookmark to jump back to those exact words. Archiving the session removes its bookmarks.',
-        bookmarkSearchPlaceholder: 'Search bookmarks',
-        bookmarkSearchLabel: 'Search bookmarks',
-        bookmarkEmptyTitle: 'No bookmarks yet',
-        bookmarkEmptyBody: 'Select text in a conversation and choose Bookmark. Open a bookmark to jump back to that spot; it disappears when its session is archived.',
-        bookmarkEmptyFilteredTitle: 'No matching bookmarks',
-        bookmarkEmptyFilteredBody: 'Try another keyword, or clear the search to see every bookmark.',
-        bookmarkAdd: 'Bookmark',
-        bookmarkAddLabel: 'Bookmark selected text',
-        selectionLabel: 'Selected text actions',
-        bookmarkAdded: 'Bookmarked',
-        bookmarkExists: 'Already bookmarked',
-        bookmarkArchived: 'Session archived',
-        bookmarkFailed: 'Could not bookmark',
-        quoteText: 'Quote text',
-        bookmarkSessionUnknown: 'Unknown session',
-        bookmarkOpen: 'Open session',
-        bookmarkOpenFailed: 'Could not open this session',
-        bookmarkJump: 'Jump to this text',
-        bookmarkJumpFailed: 'Could not jump to this bookmark position',
-        bookmarkTurn: 'Turn {n}',
-        bookmarkDeleted: 'Bookmark deleted',
-        bookmarkRestoreFailed: 'The session is archived; this bookmark cannot be restored',
-        bookmarkArchivedRemovedOne: 'Session archived; 1 bookmark removed',
-        bookmarkArchivedRemoved: 'Session archived; {n} bookmarks removed',
-        bookmarkCopied: 'Bookmark copied to the clipboard',
-        bookmarkCopyFailed: 'The browser blocked clipboard access',
-        bookmarkExpand: 'Show more',
-        bookmarkCollapse: 'Show less',
+        viewOpen: 'Open',
+        viewDone: 'Done',
+        doneHint: 'Done notes stay here instead of taking up the wall.',
+        emptyOpenTitle: 'The wall is empty',
+        emptyOpenBody: 'Write the first thought here. Notes stay on this machine, so closing the page does not lose them.',
+        emptyOpenBodyShortcut: 'Press {keys} anywhere to capture a note, or write the first one above. Notes stay on this machine, so closing the page does not lose them.',
+        emptyOpenFilteredTitle: 'No matching notes',
+        emptyOpenFilteredBody: 'Try another keyword, or clear the search.',
+        emptyOpenAllDoneTitle: 'Everything on the wall is done',
+        emptyOpenAllDoneBody: 'Finished notes wait on the Done shelf and can be restored; write the next one above.',
+        emptyDoneTitle: 'Nothing done yet',
+        emptyDoneBody: 'When a note is handled, press the check on its card. It moves here and can be restored any time.',
+        emptyDoneFilteredTitle: 'No matching notes',
+        emptyDoneFilteredBody: 'Try another keyword, or clear the search.',
+        otherViewHint: '{n} match(es) in {view}',
+        otherViewAction: 'View {view}',
+        justNow: 'just now',
+        minutesAgo: '{n} min ago',
+        todayAt: 'today {time}',
+        yesterdayAt: 'yesterday {time}',
+        createdAt: 'Created {time}',
+        editedAt: 'Edited {time}',
+        doneAtLabel: 'Done {time}',
+        noteDone: 'Done',
+        noteRestored: 'Restored',
+        notesDeleted: '{n} note(s) deleted',
+        undo: 'Undo',
+        copied: 'Copied',
+        copyFailed: 'The browser blocked clipboard access',
+        storageBlocked: 'This browser cannot write local storage, so changes only last on this page.',
+        hueYellow: 'Yellow',
+        huePink: 'Pink',
+        hueBlue: 'Blue',
+        hueGreen: 'Green',
+        huePurple: 'Purple',
+        hueOrange: 'Orange',
       },
     }
 
     // ── storage ────────────────────────────────────────────────────────────
 
-    /** Read one JSON value; unreadable or absent storage reads as `null`. */
-    function readStore(key) {
+    /**
+     * Read one JSON value. `ok` separates "the key holds null" (a trusted
+     * empty state) from "this browser cannot read storage" (fall back to the
+     * in-memory copy rather than pretending the wall was cleared).
+     */
+    function readJson(key) {
       try {
         const raw = window.localStorage.getItem(key)
-        return raw === null ? null : JSON.parse(raw)
+        if (raw === null) return { ok: true, value: null }
+        return { ok: true, value: JSON.parse(raw) }
       } catch (_error) {
-        return null
+        return { ok: false, value: null }
       }
     }
 
-    /** Write one JSON value; a blocked or full storage keeps the wall usable. */
-    function writeStore(key, value) {
+    /** Write one JSON value; `false` means this change did not reach the disk. */
+    function writeJson(key, value) {
       try {
         window.localStorage.setItem(key, JSON.stringify(value))
+        return true
       } catch (_error) {
-        /* keep the in-memory wall usable without persistence */
+        return false
       }
     }
 
-    function newId() {
-      return 'n-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8)
+    function newId(prefix) {
+      return prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 7)
     }
 
-    /** Coerce one stored entry into the current shape, dropping entries without text. */
+    const isColor = (value) => COLORS.includes(value)
+    const isView = (value) => value === 'open' || value === 'done'
+
+    /** Coerce one stored note into the current shape, dropping entries without text. */
     function normalizeNote(value) {
       if (value === null || typeof value !== 'object') return null
       const text = typeof value.text === 'string' ? value.text.trim() : ''
       if (text === '') return null
       const createdAt = Number.isFinite(value.createdAt) ? value.createdAt : Date.now()
+      const updatedAt = Number.isFinite(value.updatedAt) ? value.updatedAt : createdAt
+      const done = value.done === true
       return {
-        id: typeof value.id === 'string' && value.id !== '' ? value.id : newId(),
+        id: typeof value.id === 'string' && value.id !== '' ? value.id : newId('n-'),
         text: text.slice(0, MAX_TEXT),
-        color: COLORS.includes(value.color) ? value.color : 'yellow',
-        pinned: value.pinned === true,
+        color: isColor(value.color) ? value.color : 'yellow',
+        pinned: value.pinned === true && !done,
+        done,
         createdAt,
-        updatedAt: Number.isFinite(value.updatedAt) ? value.updatedAt : createdAt,
+        updatedAt,
+        ...(done ? { doneAt: Number.isFinite(value.doneAt) ? value.doneAt : updatedAt } : {}),
       }
-    }
-
-    /** Read the whole wall: notes, the composer's last paper color, and the open tab. */
-    function loadState() {
-      const stored = readStore(NOTES_KEY)
-      const notes = Array.isArray(stored) ? stored.map(normalizeNote).filter((note) => note !== null) : []
-      const prefs = readStore(PREFS_KEY)
-      return {
-        notes,
-        color: prefs !== null && COLORS.includes(prefs.color) ? prefs.color : 'yellow',
-        tab: prefs !== null && prefs.tab === 'bookmarks' ? 'bookmarks' : 'notes',
-      }
-    }
-
-    function newBookmarkId() {
-      return 'b-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8)
-    }
-
-    /** Coerce one stored bookmark, dropping entries without text or a Session. */
-    /** A bounded child-index path accepted from persisted bookmark data. */
-    function validPath(value) {
-      return Array.isArray(value) && value.length <= 64
-        && value.every((index) => Number.isInteger(index) && index >= 0)
-    }
-
-    /** Stable non-cryptographic fingerprint for one rendered message source. */
-    function textHash(text) {
-      let hash = 2166136261
-      for (let index = 0; index < text.length; index += 1) {
-        hash ^= text.charCodeAt(index)
-        hash = Math.imul(hash, 16777619)
-      }
-      return (hash >>> 0).toString(36)
-    }
-
-    function normalizeBookmark(value) {
-      if (value === null || typeof value !== 'object') return null
-      const text = typeof value.text === 'string' ? value.text.trim() : ''
-      const sessionId = typeof value.sessionId === 'string' ? value.sessionId : ''
-      if (text === '' || sessionId === '') return null
-      const createdAt = Number.isFinite(value.createdAt) ? value.createdAt : Date.now()
-      const turn = Number.isInteger(value.turn) && value.turn > 0 ? value.turn : undefined
-      const seq = Number.isInteger(value.seq) && value.seq >= 0 ? value.seq : undefined
-      const offset = Number.isInteger(value.offset) && value.offset >= 0 ? value.offset : undefined
-      const sourceIndex = Number.isInteger(value.sourceIndex) && value.sourceIndex >= 0 ? value.sourceIndex : undefined
-      const startOffset = Number.isInteger(value.startOffset) && value.startOffset >= 0 ? value.startOffset : undefined
-      const endOffset = Number.isInteger(value.endOffset) && value.endOffset >= 0 ? value.endOffset : undefined
-      const startPath = validPath(value.startPath) ? value.startPath.slice() : undefined
-      const endPath = validPath(value.endPath) ? value.endPath.slice() : undefined
-      const sourceHash = typeof value.sourceHash === 'string' && value.sourceHash !== '' ? value.sourceHash : undefined
-      const sourceLength = Number.isInteger(value.sourceLength) && value.sourceLength >= 0 ? value.sourceLength : undefined
-      return {
-        id: typeof value.id === 'string' && value.id !== '' ? value.id : newBookmarkId(),
-        text: text.slice(0, MAX_TEXT),
-        sessionId,
-        sessionTitle: typeof value.sessionTitle === 'string' && value.sessionTitle !== '' ? value.sessionTitle : undefined,
-        createdAt,
-        ...(turn === undefined ? {} : { turn }),
-        ...(seq === undefined ? {} : { seq }),
-        ...(offset === undefined ? {} : { offset }),
-        ...(sourceIndex === undefined ? {} : { sourceIndex }),
-        ...(startPath === undefined ? {} : { startPath }),
-        ...(startOffset === undefined ? {} : { startOffset }),
-        ...(endPath === undefined ? {} : { endPath }),
-        ...(endOffset === undefined ? {} : { endOffset }),
-        ...(sourceHash === undefined ? {} : { sourceHash }),
-        ...(sourceLength === undefined ? {} : { sourceLength }),
-        ...(typeof value.nodeKey === 'string' && value.nodeKey !== '' ? { nodeKey: value.nodeKey } : {}),
-        ...(typeof value.flowKey === 'string' && value.flowKey !== '' ? { flowKey: value.flowKey } : {}),
-        ...(typeof value.prefix === 'string' && value.prefix !== '' ? { prefix: value.prefix } : {}),
-        ...(typeof value.suffix === 'string' && value.suffix !== '' ? { suffix: value.suffix } : {}),
-      }
-    }
-
-    /** Read every stored bookmark, newest first. */
-    function loadBookmarks() {
-      const stored = readStore(BOOKMARKS_KEY)
-      const items = Array.isArray(stored) ? stored.map(normalizeBookmark).filter((item) => item !== null) : []
-      return items.sort((left, right) => right.createdAt - left.createdAt)
     }
 
     /**
-     * Browser-local bookmark index. The page and the selection surface are two
-     * owners of one array, so the store owns persistence and publication.
+     * Read the list, keeping `fallback` when storage is unreadable or corrupt.
+     * A missing key is a real empty list: another window may have cleared it.
      */
-    function createBookmarkStore() {
-      let items = loadBookmarks()
-      const listeners = new Set()
+    function readNotes(fallback) {
+      const stored = readJson(NOTES_KEY)
+      if (!stored.ok) return fallback
+      if (stored.value === null) return []
+      if (!Array.isArray(stored.value)) return fallback
+      return stored.value.map(normalizeNote).filter((note) => note !== null)
+    }
 
-      function publish(next) {
-        items = next
-        writeStore(BOOKMARKS_KEY, items)
+    function readPrefs() {
+      const stored = readJson(PREFS_KEY)
+      const input = stored.ok && stored.value !== null && typeof stored.value === 'object' ? stored.value : {}
+      return {
+        color: isColor(input.color) ? input.color : 'yellow',
+        view: isView(input.view) ? input.view : 'open',
+      }
+    }
+
+    /** Keep the wall bounded; a finished note is the first thing to go. */
+    function trimNotes(notes) {
+      if (notes.length <= MAX_NOTES) return notes
+      const next = notes.slice()
+      while (next.length > MAX_NOTES) {
+        let victim = null
+        for (const note of next) {
+          if (note.done && (victim === null || note.createdAt < victim.createdAt)) victim = note
+        }
+        if (victim === null) {
+          for (const note of next) {
+            if (!note.pinned && (victim === null || note.createdAt < victim.createdAt)) victim = note
+          }
+        }
+        if (victim === null) {
+          for (const note of next) {
+            if (victim === null || note.createdAt < victim.createdAt) victim = note
+          }
+        }
+        next.splice(next.indexOf(victim), 1)
+      }
+      return next
+    }
+
+    /**
+     * One list of notes and two preferences shared by the page and the editor.
+     * Every mutation re-reads storage first and merges by id, so a second
+     * window's newer note is never dropped by this window's stale copy.
+     * A draft never reaches storage.
+     */
+    function createStore() {
+      const prefs = readPrefs()
+      let state = {
+        notes: readNotes([]),
+        color: prefs.color,
+        view: prefs.view,
+        writable: true,
+      }
+      /** True while the in-memory list holds changes that did not reach storage. */
+      let dirty = false
+      const listeners = new Set()
+      const emit = () => {
         for (const listener of listeners) listener()
+      }
+
+      /**
+       * Apply one mutation to the freshest list and persist the result. While
+       * the last write is still failing, keep building on the in-memory list
+       * so a temporarily full storage never silently drops a note.
+       */
+      function commit(mutate) {
+        const base = dirty ? state.notes : readNotes(state.notes)
+        const next = trimNotes(mutate(base))
+        const writable = writeJson(NOTES_KEY, next)
+        dirty = !writable
+        state = { ...state, notes: next, writable }
+        emit()
+        return next
+      }
+
+      function setPrefs(patch) {
+        state = { ...state, ...patch }
+        writeJson(PREFS_KEY, { color: state.color, view: state.view })
+        emit()
       }
 
       return {
@@ -328,66 +355,130 @@ window.__ModuleLoader__.load({
           return () => listeners.delete(listener)
         },
         getSnapshot() {
-          return items
+          return state
         },
+        /** Re-read what another window wrote; the open view and draft stay local. */
         reload() {
-          items = loadBookmarks()
-          for (const listener of listeners) listener()
-        },
-        /** @returns `added`, `duplicate`, or `empty`. */
-        add(text, sessionId, sessionTitle, location = {}) {
-          const normalized = text.trim()
-          if (normalized === '') return 'empty'
-          if (items.some((item) => item.sessionId === sessionId && item.text === normalized)) return 'duplicate'
-          const bookmark = {
-            id: newBookmarkId(),
-            text: normalized.slice(0, MAX_TEXT),
-            sessionId,
-            sessionTitle,
-            createdAt: Date.now(),
-            ...(Number.isInteger(location.turn) && location.turn > 0 ? { turn: location.turn } : {}),
-            ...(Number.isInteger(location.seq) && location.seq >= 0 ? { seq: location.seq } : {}),
-            ...(Number.isInteger(location.offset) && location.offset >= 0 ? { offset: location.offset } : {}),
-            ...(Number.isInteger(location.sourceIndex) && location.sourceIndex >= 0 ? { sourceIndex: location.sourceIndex } : {}),
-            ...(validPath(location.startPath) ? { startPath: location.startPath.slice() } : {}),
-            ...(Number.isInteger(location.startOffset) && location.startOffset >= 0 ? { startOffset: location.startOffset } : {}),
-            ...(validPath(location.endPath) ? { endPath: location.endPath.slice() } : {}),
-            ...(Number.isInteger(location.endOffset) && location.endOffset >= 0 ? { endOffset: location.endOffset } : {}),
-            ...(typeof location.sourceHash === 'string' && location.sourceHash !== '' ? { sourceHash: location.sourceHash } : {}),
-            ...(Number.isInteger(location.sourceLength) && location.sourceLength >= 0 ? { sourceLength: location.sourceLength } : {}),
-            ...(typeof location.nodeKey === 'string' && location.nodeKey !== '' ? { nodeKey: location.nodeKey } : {}),
-            ...(typeof location.flowKey === 'string' && location.flowKey !== '' ? { flowKey: location.flowKey } : {}),
-            ...(typeof location.prefix === 'string' && location.prefix !== '' ? { prefix: location.prefix } : {}),
-            ...(typeof location.suffix === 'string' && location.suffix !== '' ? { suffix: location.suffix } : {}),
+          const prefs = readPrefs()
+          state = {
+            ...state,
+            notes: dirty ? state.notes : readNotes(state.notes),
+            color: prefs.color,
           }
-          publish([bookmark, ...items].slice(0, MAX_BOOKMARKS))
-          return 'added'
+          emit()
         },
-        remove(id) {
-          const next = items.filter((item) => item.id !== id)
-          if (next.length !== items.length) publish(next)
+        addNote(text, color) {
+          const body = text.trim().slice(0, MAX_TEXT)
+          if (body === '') return
+          const now = Date.now()
+          commit((notes) => [{
+            id: newId('n-'),
+            text: body,
+            color: isColor(color) ? color : 'yellow',
+            pinned: false,
+            done: false,
+            createdAt: now,
+            updatedAt: now,
+          }, ...notes])
         },
-        restore(bookmark) {
-          if (items.some((item) => item.id === bookmark.id)) return true
-          publish([bookmark, ...items].slice(0, MAX_BOOKMARKS))
-          return true
+        /**
+         * Edit by id. If another window removed the note meanwhile, the edit
+         * re-creates it (keeping its original creation time) instead of
+         * losing what the reader just wrote.
+         */
+        editNote(id, text, color, createdAtFallback) {
+          const body = text.trim().slice(0, MAX_TEXT)
+          if (body === '') return
+          const now = Date.now()
+          commit((notes) => {
+            let found = false
+            const next = notes.map((note) => {
+              if (note.id !== id) return note
+              found = true
+              return {
+                ...note,
+                text: body,
+                color: isColor(color) ? color : note.color,
+                updatedAt: now,
+              }
+            })
+            if (found) return next
+            return [{
+              id,
+              text: body,
+              color: isColor(color) ? color : 'yellow',
+              pinned: false,
+              done: false,
+              createdAt: Number.isFinite(createdAtFallback) ? createdAtFallback : now,
+              updatedAt: now,
+            }, ...next]
+          })
         },
-        /** Drop every bookmark whose id is listed; used when its Session is archived. */
-        purge(ids) {
-          const doomed = new Set(ids)
-          const next = items.filter((item) => !doomed.has(item.id))
-          if (next.length !== items.length) publish(next)
+        toggleDone(id) {
+          const now = Date.now()
+          commit((notes) => notes.map((note) => {
+            if (note.id !== id) return note
+            if (note.done) {
+              const { doneAt: _doneAt, ...rest } = note
+              return { ...rest, done: false }
+            }
+            // Finishing is not an edit: `updatedAt` stays the last content change.
+            return { ...note, done: true, doneAt: now, pinned: false }
+          }))
+        },
+        togglePin(id) {
+          commit((notes) => notes.map((note) => (note.id === id && !note.done
+            ? { ...note, pinned: !note.pinned }
+            : note)))
+        },
+        removeNote(id) {
+          commit((notes) => notes.filter((note) => note.id !== id))
+        },
+        restoreNote(note) {
+          commit((notes) => (notes.some((item) => item.id === note.id) ? notes : [note, ...notes]))
+        },
+        setColor(color) {
+          if (!isColor(color) || color === state.color) return
+          setPrefs({ color })
+        },
+        setView(view) {
+          if (!isView(view) || view === state.view) return
+          setPrefs({ view })
         },
       }
     }
 
+    /** Tiny observable used for "the editor is open" and "the shortcut keys". */
+    function createSignal(initial) {
+      let value = initial
+      const listeners = new Set()
+      const signal = {
+        get: () => value,
+        set(next) {
+          if (Object.is(value, next)) return
+          value = next
+          for (const listener of listeners) listener()
+        },
+        subscribe(listener) {
+          listeners.add(listener)
+          return () => listeners.delete(listener)
+        },
+      }
+      signal.openCreate = () => signal.set({ type: 'create' })
+      signal.openEdit = (note) => signal.set({ type: 'edit', id: note.id })
+      signal.close = () => signal.set(null)
+      return signal
+    }
+
     // ── time ───────────────────────────────────────────────────────────────
 
-    const TIME = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+    const TIME_FORMAT = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' })
+    const DAY_FORMAT = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' })
+    const YEAR_FORMAT = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
 
-    function shortTime(ms) {
+    function formatTime(ms) {
       try {
-        return TIME.format(new Date(ms))
+        return TIME_FORMAT.format(new Date(ms))
       } catch (_error) {
         return ''
       }
@@ -401,19 +492,46 @@ window.__ModuleLoader__.load({
       }
     }
 
+    function sameDay(left, right) {
+      return left.getFullYear() === right.getFullYear()
+        && left.getMonth() === right.getMonth()
+        && left.getDate() === right.getDate()
+    }
+
+    /**
+     * Scan the wall by when it matters: a just-written note says "just now",
+     * today's notes say the clock time, and older ones fall back to the date.
+     */
+    function formatWhen(ms, t) {
+      const now = Date.now()
+      const diff = now - ms
+      if (diff >= 0 && diff < 60000) return t('justNow')
+      if (diff >= 0 && diff < 3600000) return t('minutesAgo', { n: Math.max(1, Math.floor(diff / 60000)) })
+      const date = new Date(ms)
+      const today = new Date(now)
+      if (sameDay(date, today)) return t('todayAt', { time: formatTime(ms) })
+      const yesterday = new Date(today)
+      yesterday.setDate(today.getDate() - 1)
+      if (sameDay(date, yesterday)) return t('yesterdayAt', { time: formatTime(ms) })
+      try {
+        return date.getFullYear() === today.getFullYear() ? DAY_FORMAT.format(date) : YEAR_FORMAT.format(date)
+      } catch (_error) {
+        return ''
+      }
+    }
+
     // ── glyphs ─────────────────────────────────────────────────────────────
 
     /** Outline glyphs on a 16px grid; strokes take `currentColor`. */
     const GLYPHS = {
       pin: ['M8 1.9c1.9 0 3.5 1.5 3.5 3.4 0 1.3-.7 2.4-1.7 3l.7 3H5.5l.7-3a3.5 3.5 0 0 1-1.7-3C4.5 3.4 6.1 1.9 8 1.9Z', 'M8 11.3v2.6'],
+      check: ['M3.4 8.3 6.4 11.3 12.7 4.9'],
+      checkCircle: ['M8 1.9a6.1 6.1 0 1 1 0 12.2A6.1 6.1 0 0 1 8 1.9Z', 'M5.2 8.2 7.1 10.1 10.9 6.2'],
+      restore: ['M3.1 8a4.9 4.9 0 1 0 1.5-3.5', 'M3.1 3.1v2.8h2.8'],
       trash: ['M2.9 4.4h10.2', 'M6.1 4.4V3c0-.5.4-.9.9-.9h2c.5 0 .9.4.9.9v1.4', 'M4.5 4.4 5.1 13c0 .5.4.9.9.9h4c.5 0 .9-.4.9-.9l.6-8.6', 'M6.7 7v4', 'M9.3 7v4'],
       copy: ['M5.6 2.5h7c.6 0 1 .5 1 1v7c0 .6-.4 1-1 1h-7c-.6 0-1-.4-1-1v-7c0-.5.4-1 1-1Z', 'M10.6 11.5v1c0 .8-.7 1.5-1.5 1.5H3.5C2.7 14 2 13.3 2 12.5V7c0-.8.7-1.5 1.5-1.5h1.1'],
-      pencil: ['M11 2.6 13.4 5 5.6 12.8l-3.2.8.8-3.2L11 2.6Z', 'M9.6 4l2.4 2.4'],
       search: ['M7 2.8a4.2 4.2 0 1 1 0 8.4 4.2 4.2 0 0 1 0-8.4Z', 'M10.1 10.1 13.6 13.6'],
-      check: ['M3 8.4l3.1 3.1L13 4.9'],
       close: ['M4 4l8 8', 'M12 4l-8 8'],
-      bookmark: ['M4.1 2.4h7.8c.6 0 1.1.5 1.1 1.1v10.1L8 10.9l-5 2.7V3.5c0-.6.5-1.1 1.1-1.1Z'],
-      jump: ['M8 2.6v8.2', 'M4.7 7.6 8 10.9l3.3-3.3', 'M3 13.2h10'],
     }
 
     function Glyph({ name, size = 16 }) {
@@ -422,7 +540,14 @@ window.__ModuleLoader__.load({
       return h(
         'svg',
         { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true', focusable: 'false', style: { display: 'block', flex: 'none' } },
-        paths.map((d, index) => h('path', { key: index, d, stroke: 'currentColor', strokeWidth: 1.25, strokeLinecap: 'round', strokeLinejoin: 'round' })),
+        paths.map((d, index) => h('path', {
+          key: index,
+          d,
+          stroke: 'currentColor',
+          strokeWidth: 1.25,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+        })),
       )
     }
 
@@ -439,819 +564,362 @@ window.__ModuleLoader__.load({
 
     // ── pieces ─────────────────────────────────────────────────────────────
 
-    /** Paper-color picker shared by the composer and an editing note. */
-    function ColorSwatches({ t, value, onChange, small = false }) {
+    /** Actual keycaps of the capture command; `+` is a separator, not a key. */
+    function Keycaps({ keys }) {
+      if (keys === null) return null
+      return h(React.Fragment, null, keys.map((key, index) => (key === '+'
+        ? h('span', { key: 'sep-' + index, className: 'sw-kbd-plus', 'aria-hidden': 'true' }, '+')
+        : h('kbd', { key: 'key-' + index, className: 'sw-kbd' }, key))))
+    }
+
+    /** The same shortcut as one plain sentence for the empty state. */
+    function keyText(keys) {
+      return keys.filter((key) => key !== '+').join(' + ')
+    }
+
+    /** Paper-color picker shared by the page composer and an edit in progress. */
+    function Swatches({ t, value, onChange }) {
       return h(
         'div',
         { className: 'sw-swatches', role: 'group', 'aria-label': t('colorLabel') },
-        COLORS.map((color) =>
-          h('button', {
-            key: color,
-            type: 'button',
-            className: 'sw-swatch' + (color === value ? ' is-selected' : '') + (small ? ' is-small' : ''),
-            style: { '--swatch': PAPER[color] },
-            'aria-label': color,
-            'aria-pressed': color === value,
-            onClick: () => onChange(color),
-          }),
-        ),
+        COLORS.map((color) => h('button', {
+          key: color,
+          type: 'button',
+          className: 'sw-swatch' + (color === value ? ' is-selected' : ''),
+          style: { '--swatch': PAPER[color] },
+          'aria-label': t('hue' + color.charAt(0).toUpperCase() + color.slice(1)),
+          'aria-pressed': color === value,
+          onClick: () => onChange(color),
+        })),
       )
     }
 
-    /** The always-visible quick-capture card above the wall. */
-    function Composer({ t, draft, color, onDraft, onColor, onSave, inputRef }) {
+    /**
+     * The one text input of the plugin: the page's composer and both modes of
+     * the dialog editor. `submitOnEnter` is the only behavioral difference —
+     * quick capture saves on a bare Enter, every other surface keeps Enter for
+     * new lines so a multi-line note is comfortable.
+     */
+    function NoteEditor({ t, value, color, hint, saveLabel, submitOnEnter, autoFocus, editing, inputRef, onValue, onColor, onSave, onCancel }) {
       return h(
         'div',
-        { className: 'sw-composer' },
+        {
+          className: 'sw-composer' + (editing ? ' is-editing' : ''),
+          style: { '--sw-color': PAPER[color] },
+        },
         h('textarea', {
           ref: inputRef,
           className: 'sw-composer-input',
-          value: draft,
+          value,
           rows: 2,
-          autoFocus: true,
+          autoFocus,
           maxLength: MAX_TEXT,
-          placeholder: t('composerPlaceholder'),
-          'aria-label': t('composerPlaceholder'),
-          onChange: (event) => onDraft(event.target.value),
+          placeholder: t(editing ? 'editPlaceholder' : 'composerPlaceholder'),
+          'aria-label': t(editing ? 'editPlaceholder' : 'composerPlaceholder'),
+          onChange: (event) => onValue(event.target.value),
           onKeyDown: (event) => {
-            if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+            // An input-method candidate window owns Enter and Escape.
+            if (event.nativeEvent !== undefined && (event.nativeEvent.isComposing || event.keyCode === 229)) return
+            if (event.key === 'Escape' && onCancel !== undefined) {
               event.preventDefault()
-              onSave()
+              onCancel()
+              return
             }
+            if (event.key !== 'Enter') return
+            const modified = event.metaKey || event.ctrlKey
+            const plain = !modified && !event.shiftKey && !event.altKey
+            if (!modified && !(plain && submitOnEnter)) return
+            event.preventDefault()
+            onSave()
           },
         }),
         h(
           'div',
           { className: 'sw-composer-bar' },
-          h(ColorSwatches, { t, value: color, onChange: onColor }),
+          h(Swatches, { t, value: color, onChange: onColor }),
           h(
             'div',
             { className: 'sw-composer-actions' },
-            h('span', { className: 'sw-hint' }, t('composerHint')),
-            h(
-              'button',
-              { type: 'button', className: 'sw-button sw-button-primary', disabled: draft.trim() === '', onClick: onSave },
-              h('span', null, t('save')),
-            ),
+            h('span', { className: 'sw-hint' }, hint),
+            onCancel === undefined ? null : h('button', { type: 'button', className: 'sw-button', onClick: onCancel }, t('cancel')),
+            h('button', {
+              type: 'button',
+              className: 'sw-button sw-button-primary',
+              disabled: value.trim() === '',
+              onClick: onSave,
+            }, saveLabel),
           ),
         ),
       )
     }
 
-    /** One sticky note: its reading state, or its editing state. */
-    function NoteCard({ note, t, edit, onPin, onCopy, onStartEdit, onDelete, onEdit }) {
-      const editing = edit !== null
-      const action = (key, glyph, label, onClick, extraClass = '') =>
-        h(
-          'button',
-          { key, type: 'button', className: 'sw-icon-button' + extraClass, 'aria-label': label, title: label, onClick },
-          h(Glyph, { name: glyph, size: 14 }),
-        )
+    /** One sticky note in its reading state; clicking the body starts an edit. */
+    function NoteCard({ t, note, onEdit, onPin, onDone, onCopy, onDelete }) {
+      const action = (key, glyph, label, onClick, extra = '') => h('button', {
+        key,
+        type: 'button',
+        className: 'sw-icon-button' + extra,
+        'data-sw-action': key,
+        'aria-label': label,
+        title: label,
+        onClick,
+      }, h(Glyph, { name: glyph, size: 14 }))
+
+      const when = note.done ? note.doneAt ?? note.updatedAt : note.createdAt
+      const timeTitle = note.done
+        ? t('doneAtLabel', { time: fullTime(when) })
+        : note.updatedAt - note.createdAt > 1000
+          ? t('editedAt', { time: fullTime(note.updatedAt) })
+          : t('createdAt', { time: fullTime(note.createdAt) })
+
+      // The lifecycle verb stays visible at rest; the destructive and secondary
+      // actions wait for hover/focus so the card is not a toolbar.
+      const secondary = []
+      if (!note.done) secondary.push(action('pin', 'pin', note.pinned ? t('unpin') : t('pin'), () => onPin(note), note.pinned ? ' is-active' : ''))
+      secondary.push(action('copy', 'copy', t('copy'), () => onCopy(note)))
+      secondary.push(action('delete', 'trash', t('delete'), () => onDelete(note), ' is-danger'))
+
+      const doneLabel = note.done ? t('restore') : t('done')
+      const check = h('button', {
+        type: 'button',
+        className: 'sw-icon-button sw-note-check' + (note.done ? ' is-done' : ''),
+        'data-sw-action': note.done ? 'restore' : 'done',
+        'aria-label': doneLabel,
+        title: doneLabel,
+        onClick: () => onDone(note),
+      }, h(Glyph, { name: note.done ? 'restore' : 'check', size: 14 }))
 
       return h(
         'article',
         {
-          className: 'sw-note' + (note.pinned ? ' sw-note-pinned' : ''),
-          style: { '--sw-color': PAPER[note.color] },
+          className: 'sw-note' + (note.pinned ? ' is-pinned' : '') + (note.done ? ' is-done' : ''),
+          style: { '--sw-color': PAPER[note.color], '--sw-dark': PAPER_DARK[note.color] },
           role: 'listitem',
-          'aria-label': note.text.slice(0, 80),
         },
         h(
           'div',
           { className: 'sw-note-head' },
           h(
             'div',
-            { className: 'sw-note-left' },
-            note.pinned ? h('span', { className: 'sw-note-pin', title: t('pin') }, h(Glyph, { name: 'pin', size: 11 })) : null,
-            h('time', { className: 'sw-note-time', dateTime: new Date(note.updatedAt).toISOString(), title: fullTime(note.updatedAt) }, shortTime(note.updatedAt)),
+            { className: 'sw-note-meta' },
+            note.pinned && !note.done
+              ? h('span', { className: 'sw-note-status', title: t('pin') }, h(Glyph, { name: 'pin', size: 11 }))
+              : null,
+            note.done
+              ? h('span', { className: 'sw-note-status is-done', title: t('done') }, h(Glyph, { name: 'checkCircle', size: 12 }))
+              : null,
+            h('time', { className: 'sw-note-time', dateTime: new Date(when).toISOString(), title: timeTitle }, formatWhen(when, t)),
           ),
-          h(
-            'div',
-            { className: 'sw-note-actions' },
-            h(
-              'button',
-              {
-                key: 'pin',
-                type: 'button',
-                className: 'sw-icon-button' + (note.pinned ? ' is-active' : ''),
-                'aria-pressed': note.pinned,
-                'aria-label': note.pinned ? t('unpin') : t('pin'),
-                title: note.pinned ? t('unpin') : t('pin'),
-                onClick: () => onPin(note),
-              },
-              h(Glyph, { name: 'pin', size: 14 }),
-            ),
-            action('copy', 'copy', t('copy'), () => onCopy(note)),
-            action('edit', 'pencil', t('editByDoubleClick'), () => onStartEdit(note)),
-            action('delete', 'trash', t('delete'), () => onDelete(note), ' sw-danger'),
-          ),
+          check,
+          h('div', { className: 'sw-note-actions' }, secondary),
         ),
-        editing
-          ? h(
-              'div',
-              { className: 'sw-note-edit' },
-              h('textarea', {
-                className: 'sw-note-textarea',
-                value: edit.text,
-                maxLength: MAX_TEXT,
-                autoFocus: true,
-                'aria-label': t('edit'),
-                onChange: (event) => onEdit.text(event.target.value),
-                onKeyDown: (event) => {
-                  if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-                    event.preventDefault()
-                    onEdit.save()
-                  } else if (event.key === 'Escape') {
-                    event.preventDefault()
-                    onEdit.cancel()
-                  }
-                },
-              }),
-              h(
-                'div',
-                { className: 'sw-edit-bar' },
-                h(ColorSwatches, { t, value: edit.color, onChange: onEdit.color, small: true }),
-                h('span', { className: 'sw-hint' }, t('editHint')),
-                h(
-                  'div',
-                  { className: 'sw-edit-actions' },
-                  h('button', { type: 'button', className: 'sw-button', onClick: onEdit.cancel }, t('cancel')),
-                  h('button', { type: 'button', className: 'sw-button sw-button-primary', onClick: onEdit.save }, t('saveEdit')),
-                ),
-              ),
-            )
-          : h('div', { className: 'sw-note-body', onDoubleClick: () => onStartEdit(note) }, h('p', { className: 'sw-note-text' }, note.text)),
+        h('button', { type: 'button', className: 'sw-note-text', title: t('edit'), onClick: () => onEdit(note) }, note.text),
       )
     }
 
-    /** First-use and no-search-result states. */
-    function emptyState(t, filtered) {
-      return h(
-        'div',
-        { className: 'sw-empty' },
-        h('p', { className: 'sw-empty-title' }, filtered ? t('emptyFilteredTitle') : t('emptyTitle')),
-        h('p', { className: 'sw-empty-body' }, filtered ? t('emptyFilteredBody') : t('emptyBody')),
-      )
-    }
-
-    /** Pinned first, then most recently touched. */
-    function visibleNotes(notes, query) {
-      const needle = query.trim().toLowerCase()
-      const rows = needle === '' ? notes.slice() : notes.filter((note) => note.text.toLowerCase().includes(needle))
-      return rows.sort((left, right) => (left.pinned === right.pinned ? right.updatedAt - left.updatedAt : left.pinned ? -1 : 1))
-    }
-
-    /** First-use and no-search-result states for the bookmark tab. */
-    function bookmarkEmptyState(t, filtered) {
-      return h(
-        'div',
-        { className: 'sw-empty' },
-        h('p', { className: 'sw-empty-title' }, filtered ? t('bookmarkEmptyFilteredTitle') : t('bookmarkEmptyTitle')),
-        h('p', { className: 'sw-empty-body' }, filtered ? t('bookmarkEmptyFilteredBody') : t('bookmarkEmptyBody')),
-      )
-    }
-
-    /** Filter bookmarks by their own text or their Session title. */
-    function visibleBookmarks(bookmarks, query, titleOf) {
-      const needle = query.trim().toLowerCase()
-      if (needle === '') return bookmarks
-      return bookmarks.filter((bookmark) =>
-        bookmark.text.toLowerCase().includes(needle)
-        || titleOf(bookmark.sessionId, bookmark.sessionTitle).toLowerCase().includes(needle),
-      )
-    }
-
-    /** A stable paper hue per Session, so one Session keeps one card tint. */
-    function sessionColor(sessionId) {
-      let hash = 0
-      for (let index = 0; index < sessionId.length; index += 1) hash = (hash * 31 + sessionId.charCodeAt(index)) >>> 0
-      return COLORS[hash % COLORS.length]
-    }
-
-    /** Newest bookmark first, grouped by the Session it came from. */
-    function groupBookmarks(bookmarks, titleOf) {
-      const groups = new Map()
-      for (const bookmark of bookmarks) {
-        let group = groups.get(bookmark.sessionId)
-        if (group === undefined) {
-          group = {
-            sessionId: bookmark.sessionId,
-            title: titleOf(bookmark.sessionId, bookmark.sessionTitle),
-            color: sessionColor(bookmark.sessionId),
-            items: [],
-          }
-          groups.set(bookmark.sessionId, group)
-        }
-        group.items.push(bookmark)
-      }
-      return [...groups.values()].sort((left, right) => right.items[0].createdAt - left.items[0].createdAt)
-    }
-
-    /** Notes / Bookmarks switch shared by the page header. */
-    function Tabs({ t, tab, noteCount, bookmarkCount, onChange }) {
+    /** Notes / Done switch shared by the page header. */
+    function ViewTabs({ t, view, counts, onChange }) {
       const move = (event, id) => {
-        const keys = ['ArrowLeft', 'ArrowRight', 'Home', 'End']
-        if (!keys.includes(event.key)) return
+        if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
         event.preventDefault()
         const next = event.key === 'Home'
-          ? 'notes'
+          ? 'open'
           : event.key === 'End'
-            ? 'bookmarks'
-            : id === 'notes' ? 'bookmarks' : 'notes'
+            ? 'done'
+            : id === 'open' ? 'done' : 'open'
         onChange(next)
         // The new selection renders in the same commit; move focus afterwards.
-        window.requestAnimationFrame(() => document.getElementById('sticky-wall-tab-' + next)?.focus())
+        window.requestAnimationFrame(() => document.getElementById('sticky-wall-view-' + next)?.focus())
       }
-      const button = (id, label, count) =>
-        h(
-          'button',
-          {
-            key: id,
-            id: 'sticky-wall-tab-' + id,
-            type: 'button',
-            role: 'tab',
-            'aria-selected': tab === id,
-            'aria-controls': 'sticky-wall-panel-' + id,
-            'data-tab': id,
-            tabIndex: tab === id ? 0 : -1,
-            className: 'sw-tab' + (tab === id ? ' is-active' : ''),
-            onClick: () => onChange(id),
-            onKeyDown: (event) => move(event, id),
-          },
-          h('span', null, label),
-          h('span', { className: 'sw-tab-count' }, String(count)),
-        )
+      const button = (id, label, count) => h(
+        'button',
+        {
+          key: id,
+          id: 'sticky-wall-view-' + id,
+          type: 'button',
+          role: 'tab',
+          'aria-selected': view === id,
+          'aria-controls': 'sticky-wall-panel-' + id,
+          tabIndex: view === id ? 0 : -1,
+          className: 'sw-tab' + (view === id ? ' is-active' : ''),
+          onClick: () => onChange(id),
+          onKeyDown: (event) => move(event, id),
+        },
+        h('span', null, label),
+        h('span', { className: 'sw-tab-count' }, String(count)),
+      )
       return h(
         'div',
         { className: 'sw-tabs', role: 'tablist', 'aria-label': t('title') },
-        button('notes', t('tabNotes'), noteCount),
-        button('bookmarks', t('tabBookmarks'), bookmarkCount),
+        button('open', t('viewOpen'), counts.open),
+        button('done', t('viewDone'), counts.done),
       )
     }
 
-    /** One indexed bookmark card, tinted like the notes wall. */
-    function BookmarkCard({ bookmark, color, t, onJump, onCopy, onDelete }) {
-      const [expanded, setExpanded] = useState(false)
-      const [overflowing, setOverflowing] = useState(false)
-      const textRef = useRef(null)
-
-      // Show the toggle only when the clamped paragraph actually hides text;
-      // an expanded card keeps the control so it can be collapsed again.
-      useLayoutEffect(() => {
-        const element = textRef.current
-        if (element === null) return
-        if (expanded) {
-          setOverflowing(true)
-          return
-        }
-        setOverflowing(element.scrollHeight > element.clientHeight + 1)
-      }, [bookmark.text, expanded])
-
-      return h(
-        'article',
-        {
-          className: 'sw-bookmark',
-          style: { '--sw-color': PAPER[color] },
-          role: 'listitem',
-          'aria-label': bookmark.text.slice(0, 80),
-          onClick: (event) => {
-            if (event.target instanceof Element && event.target.closest('button') !== null) return
-            onJump(bookmark)
-          },
-        },
-        h(
-          'button',
-          {
-            ref: textRef,
-            type: 'button',
-            className: 'sw-bookmark-text' + (expanded ? ' is-expanded' : ''),
-            title: t('bookmarkJump'),
-            onClick: () => onJump(bookmark),
-          },
-          bookmark.text,
-        ),
-        overflowing
-          ? h(
-              'button',
-              {
-                type: 'button',
-                className: 'sw-bookmark-toggle',
-                'aria-expanded': expanded,
-                onClick: () => setExpanded((value) => !value),
-              },
-              expanded ? t('bookmarkCollapse') : t('bookmarkExpand'),
-            )
-          : null,
-        h(
-          'div',
-          { className: 'sw-bookmark-foot' },
-          h(
-            'div',
-            { className: 'sw-bookmark-meta' },
-            h('time', { className: 'sw-bookmark-time', dateTime: new Date(bookmark.createdAt).toISOString(), title: fullTime(bookmark.createdAt) }, shortTime(bookmark.createdAt)),
-            bookmark.turn === undefined ? null : h('span', { className: 'sw-bookmark-turn' }, t('bookmarkTurn', { n: bookmark.turn })),
-          ),
-          h(
-            'div',
-            { className: 'sw-bookmark-actions' },
-            h(
-              'button',
-              { type: 'button', className: 'sw-icon-button', 'aria-label': t('bookmarkJump'), title: t('bookmarkJump'), onClick: () => onJump(bookmark) },
-              h(Glyph, { name: 'jump', size: 14 }),
-            ),
-            h(
-              'button',
-              { type: 'button', className: 'sw-icon-button', 'aria-label': t('copy'), title: t('copy'), onClick: () => onCopy(bookmark) },
-              h(Glyph, { name: 'copy', size: 14 }),
-            ),
-            h(
-              'button',
-              { type: 'button', className: 'sw-icon-button sw-danger', 'aria-label': t('delete'), title: t('delete'), onClick: () => onDelete(bookmark) },
-              h(Glyph, { name: 'trash', size: 14 }),
-            ),
-          ),
-        ),
-      )
-    }
-
-    /** Every rendered text source that may belong to one Chat seat, in DOM order. */
-    function textSources(seat) {
-      const list = []
-      if (seat.hasAttribute('data-text-interaction-source')) list.push(seat)
-      for (const element of seat.querySelectorAll('[data-text-interaction-source]')) list.push(element)
-      const outer = seat.closest('[data-text-interaction-source]')
-      if (outer !== null && !list.includes(outer)) list.push(outer)
-      return list
-    }
-
-    /** Child-index path from `root` to `node`; null when detached. */
-    function pathTo(root, node) {
-      const path = []
-      let current = node
-      while (current !== root) {
-        const parent = current.parentNode
-        if (parent === null) return null
-        const index = [...parent.childNodes].indexOf(current)
-        if (index < 0) return null
-        path.unshift(index)
-        current = parent
-      }
-      return path
-    }
-
-    /**
-     * The Chat selection action. It replaces the shipped quote pill with one
-     * pill that keeps Quote and adds Bookmark, so selecting text never has to
-     * choose between them; the same component serves the context-menu trigger.
-     */
-    function SelectionSurface({ t, readText, dismiss, clearSelection, inputActions, useSession, addBookmark, quoteAvailable }) {
-      const sessionId = useSession((session) => session.sessionId)
-      const removed = useSession((session) => session.removed)
-      const quoteEligible = useSession((session) => !session.removed && (session.subagent === null || session.subagent.address.mode === 'continuable'))
-      const [feedback, setFeedback] = useState(null)
-      const timer = useRef(0)
-
-      useEffect(() => () => window.clearTimeout(timer.current), [])
-      useEffect(() => {
-        if (removed) dismiss()
-      }, [removed, dismiss])
-
-      const canBookmark = !removed
-      const canQuote = quoteEligible && typeof quoteAvailable === 'function' && quoteAvailable()
-      if (!canBookmark && !canQuote) return null
-
-      const feedbackText = feedback === 'added'
-        ? t('bookmarkAdded')
-        : feedback === 'duplicate'
-          ? t('bookmarkExists')
-          : feedback === 'archived'
-            ? t('bookmarkArchived')
-            : feedback === null ? null : t('bookmarkFailed')
-
-      function later(ms) {
-        window.clearTimeout(timer.current)
-        timer.current = window.setTimeout(dismiss, ms)
-      }
-
-      function quote() {
-        const text = readText()
-        if (text === null) {
-          dismiss()
-          return
-        }
-        if (inputActions === undefined || typeof inputActions.insertQuote !== 'function') return
-        if (!inputActions.insertQuote(text)) return
-        clearSelection()
-        dismiss()
-      }
-
-      /** Read the Chat seat/source that owns the current selection; `null` outside it. */
-      function readLocation(text) {
-        try {
-          const selection = window.getSelection()
-          if (selection === null || selection.rangeCount === 0) return null
-          const range = selection.getRangeAt(0)
-          const node = range.startContainer
-          const element = node instanceof Element ? node : node.parentElement
-          if (element === null) return null
-          const seat = element.closest('[data-chat-node-key], [data-chat-turn]')
-          if (seat === null) return null
-          const turn = Number(seat.getAttribute('data-chat-turn'))
-          const location = {
-            turn: Number.isInteger(turn) && turn > 0 ? turn : undefined,
-            nodeKey: seat.getAttribute('data-chat-node-key') ?? undefined,
-            flowKey: seat.getAttribute('data-chat-flow-key') ?? undefined,
-          }
-
-          // Character offsets make the jump land on the selected words, not
-          // merely the message row. The short prefix/suffix disambiguates
-          // repeated text when the message is rendered again.
-          const source = element.closest('[data-text-interaction-source]')
-          if (source !== null && typeof text === 'string' && text !== '') {
-            const sources = textSources(seat)
-            const sourceIndex = sources.indexOf(source)
-            const startPath = pathTo(source, range.startContainer)
-            const endPath = pathTo(source, range.endContainer)
-            if (sourceIndex >= 0 && startPath !== null && endPath !== null) {
-              location.sourceIndex = sourceIndex
-              location.startPath = startPath
-              location.startOffset = range.startOffset
-              location.endPath = endPath
-              location.endOffset = range.endOffset
-            }
-
-            const content = source.textContent ?? ''
-            location.sourceHash = textHash(content)
-            location.sourceLength = content.length
-            const raw = selection.toString()
-            const leading = raw.length - raw.trimStart().length
-            const before = document.createRange()
-            before.selectNodeContents(source)
-            before.setEnd(range.startContainer, range.startOffset)
-            let offset = before.toString().length + leading
-            if (content.slice(offset, offset + text.length) !== text) {
-              const found = content.indexOf(text)
-              if (found >= 0) offset = found
-            }
-            if (offset >= 0 && offset <= content.length) {
-              location.offset = offset
-              const prefix = content.slice(Math.max(0, offset - 32), offset)
-              const suffix = content.slice(offset + text.length, offset + text.length + 32)
-              if (prefix !== '') location.prefix = prefix
-              if (suffix !== '') location.suffix = suffix
-            }
-          }
-          return location
-        } catch (_error) {
-          return null
-        }
-      }
-
-      function bookmark() {
-        const text = readText()
-        if (text === null) {
-          dismiss()
-          return
-        }
-        const result = typeof addBookmark === 'function' ? addBookmark(text, sessionId, readLocation(text)) : 'failed'
-        setFeedback(result)
-        later(result === 'added' || result === 'duplicate' ? 1800 : 2400)
-      }
-
+    /** First use, empty filter, and "the other view has matches" states. */
+    function EmptyState({ t, view, filtered, keys, allDone, otherCount, otherView, onOther }) {
+      const done = view === 'done'
+      const finished = !filtered && !done && allDone === true
+      const titleKey = filtered
+        ? (done ? 'emptyDoneFilteredTitle' : 'emptyOpenFilteredTitle')
+        : (done ? 'emptyDoneTitle' : finished ? 'emptyOpenAllDoneTitle' : 'emptyOpenTitle')
+      const bodyKey = filtered
+        ? (done ? 'emptyDoneFilteredBody' : 'emptyOpenFilteredBody')
+        : (done ? 'emptyDoneBody' : finished ? 'emptyOpenAllDoneBody' : 'emptyOpenBody')
+      const body = !filtered && !done && !finished && keys !== null
+        ? t('emptyOpenBodyShortcut', { keys: keyText(keys) })
+        : t(bodyKey)
       return h(
         'div',
-        { className: 'sw-select-bar', role: 'group', 'aria-label': t('selectionLabel') },
-        canQuote
-          ? h(
-              'button',
-              { type: 'button', className: 'sw-select-button', onPointerDown: (event) => event.preventDefault(), onClick: quote },
-              t('quoteText'),
-            )
-          : null,
-        canQuote && canBookmark ? h('span', { className: 'sw-select-divider', 'aria-hidden': 'true' }) : null,
-        canBookmark
-          ? h(
-              'button',
-              {
-                type: 'button',
-                className: 'sw-select-button sw-select-bookmark',
-                'aria-label': feedbackText ?? t('bookmarkAddLabel'),
-                title: feedbackText ?? t('bookmarkAddLabel'),
-                onPointerDown: (event) => event.preventDefault(),
-                onClick: bookmark,
-              },
-              h(Glyph, { name: 'bookmark', size: 13 }),
-              h('span', null, feedbackText ?? t('bookmarkAdd')),
-            )
-          : null,
-        feedbackText === null ? null : h('span', { className: 'sw-select-status', role: 'status' }, feedbackText),
+        { className: 'sw-empty' },
+        h('p', { className: 'sw-empty-title' }, t(titleKey)),
+        h('p', { className: 'sw-empty-body' }, body),
+        otherCount === 0
+          ? null
+          : h(
+            'div',
+            { className: 'sw-empty-other' },
+            h('p', { className: 'sw-empty-hint' }, t('otherViewHint', { view: t(otherView === 'done' ? 'viewDone' : 'viewOpen'), n: otherCount })),
+            h('button', {
+              type: 'button',
+              className: 'sw-empty-action',
+              onClick: onOther,
+            }, t('otherViewAction', { view: t(otherView === 'done' ? 'viewDone' : 'viewOpen') })),
+          ),
       )
     }
 
-    // ── layout ─────────────────────────────────────────────────────────────
-
-    /** Fallbacks for the wall's layout knobs, which the stylesheet owns. */
-    const WALL_GAP = 14
-    const WALL_MIN_COLUMN = 228
-
-    /** Read one of the wall's own pixel tokens, falling back when it is unset. */
-    function cssPixels(style, name, fallback) {
-      const value = Number.parseFloat(style.getPropertyValue(name))
-      return Number.isFinite(value) && value > 0 ? value : fallback
+    /** Pinned first, then newest written; editing never reorders the wall. */
+    function sortOpen(notes) {
+      return notes
+        .filter((note) => !note.done)
+        .sort((left, right) => (left.pinned === right.pinned
+          ? right.createdAt - left.createdAt
+          : left.pinned ? -1 : 1))
     }
 
-    /**
-     * Pack the cards onto the wall in staggered columns.
-     *
-     * A grid keeps every card of a row on the same line, so a short note leaves
-     * a hole underneath itself until the tallest card of that row ends. Here
-     * each card keeps its measured height and drops onto whichever column is
-     * currently shortest (ties go left), which is what makes uneven notes sit
-     * tightly together; the price is a ragged bottom edge.
-     *
-     * The DOM stays in reading order and React keeps owning the cards; only
-     * their box (width, `top`, `left`) and the wall's height are written
-     * straight to the elements. A re-measure therefore never re-renders, and an
-     * editing textarea keeps its focus while its own card grows.
-     *
-     * @param wallRef - ref to the `.sw-wall` element.
-     * @param signature - changes whenever the card list or a card's text does,
-     *   so a saved edit is re-packed even before the observer fires.
-     */
-    function useWallMasonry(wallRef, signature) {
-      const pack = useCallback(() => {
-        const wall = wallRef.current
-        if (wall === null) return
-        const cards = wall.querySelectorAll('.sw-note')
-        if (cards.length === 0) {
-          wall.style.height = '0px'
-          return
-        }
-        const available = wall.clientWidth
-        if (available <= 0) return
-
-        const computed = window.getComputedStyle(wall)
-        const gap = cssPixels(computed, '--sw-wall-gap', WALL_GAP)
-        const minColumn = cssPixels(computed, '--sw-wall-min', WALL_MIN_COLUMN)
-        const columns = Math.max(1, Math.floor((available + gap) / (minColumn + gap)))
-        const width = (available - gap * (columns - 1)) / columns
-
-        for (const card of cards) card.style.width = width + 'px'
-
-        // Measure every height before writing any position: interleaving the
-        // two would make the browser lay the wall out once per card.
-        const heights = []
-        for (const card of cards) heights.push(card.getBoundingClientRect().height)
-
-        const bottom = new Array(columns).fill(0)
-        let tallest = 0
-        for (let index = 0; index < cards.length; index += 1) {
-          let column = 0
-          for (let next = 1; next < columns; next += 1) {
-            if (bottom[next] < bottom[column] - 0.5) column = next
-          }
-          cards[index].style.left = column * (width + gap) + 'px'
-          cards[index].style.top = bottom[column] + 'px'
-          bottom[column] += heights[index] + gap
-          if (bottom[column] > tallest) tallest = bottom[column]
-        }
-        wall.style.height = Math.max(0, tallest - gap) + 'px'
-      }, [wallRef])
-
-      // Run after every render that can change the cards, but before the
-      // browser paints, so the wall never flashes as an unpositioned stack.
-      useLayoutEffect(() => {
-        pack()
-      }, [pack, signature])
-
-      // The sidebar, the window, the font, and an editing textarea all change
-      // a card's box without a render; re-pack whenever a measured size moves.
-      useEffect(() => {
-        const wall = wallRef.current
-        if (wall === null) return undefined
-        const redraw = () => pack()
-        const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(redraw) : null
-        if (observer !== null) {
-          observer.observe(wall)
-          for (const card of wall.querySelectorAll('.sw-note')) observer.observe(card)
-        }
-        window.addEventListener('resize', redraw)
-        return () => {
-          if (observer !== null) observer.disconnect()
-          window.removeEventListener('resize', redraw)
-        }
-      }, [pack, signature])
+    /** Most recently finished first. */
+    function sortDone(notes) {
+      return notes
+        .filter((note) => note.done)
+        .sort((left, right) => (right.doneAt ?? right.updatedAt) - (left.doneAt ?? left.updatedAt))
     }
 
     // ── page ───────────────────────────────────────────────────────────────
 
-    /** The wall panel: notes, quick capture, search, and the bookmark index. */
-    function StickyWallPage({ t, bridge }) {
-      const [notes, setNotes] = useState(() => loadState().notes)
-      const [color, setColor] = useState(() => loadState().color)
-      const [tab, setTab] = useState(() => loadState().tab)
+    /** The wall panel: capture, search, the open wall, and the done shelf. */
+    function WallPage({ t, store, editor, hotkey, composerDraft, toastApi }) {
+      const state = useSyncExternalStore(store.subscribe, store.getSnapshot)
+      const keys = useSyncExternalStore(hotkey.subscribe, hotkey.get)
+      const draft = useSyncExternalStore(composerDraft.subscribe, composerDraft.get)
+      const setDraft = composerDraft.set
       const [query, setQuery] = useState('')
-      const [draft, setDraft] = useState('')
-      const [editing, setEditing] = useState(null)
-      const [toast, setToast] = useState(null)
+      const [, setClock] = useState(0)
       const composerRef = useRef(null)
-      const wallRef = useRef(null)
-      const toastTimer = useRef(0)
 
-      const subscribeBookmarks = useCallback((listener) => bridge.bookmarkStore.subscribe(listener), [bridge])
-      const bookmarks = useSyncExternalStore(subscribeBookmarks, bridge.bookmarkStore.getSnapshot)
-      const subscribeWorkspace = useCallback((listener) => bridge.workspaces.list.subscribe(listener), [bridge])
-      const getWorkspace = useCallback(() => bridge.workspaces.list.getSnapshot(), [bridge])
-      const workspace = useSyncExternalStore(subscribeWorkspace, getWorkspace)
-      const subscribeSessions = useCallback((listener) => bridge.sessions.list.subscribe(listener), [bridge])
-      const getSessions = useCallback(() => bridge.sessions.list.getSnapshot(), [bridge])
-      const sessionList = useSyncExternalStore(subscribeSessions, getSessions)
+      const openRows = useMemo(() => sortOpen(state.notes), [state.notes])
+      const doneRows = useMemo(() => sortDone(state.notes), [state.notes])
+      const needle = query.trim().toLowerCase()
+      const rows = state.view === 'done' ? doneRows : openRows
+      const visible = useMemo(() => (needle === ''
+        ? rows
+        : rows.filter((note) => note.text.toLowerCase().includes(needle))), [rows, needle])
+      const otherRows = useMemo(() => (needle === ''
+        ? []
+        : (state.view === 'done' ? openRows : doneRows).filter((note) => note.text.toLowerCase().includes(needle))), [needle, state.view, openRows, doneRows])
+      const filtered = needle !== ''
+      const otherView = state.view === 'done' ? 'open' : 'done'
 
+      // One wall-clock tick a minute keeps "刚刚 / N 分钟前" honest while the
+      // wall stays open; it stops on unmount and costs nothing elsewhere.
       useEffect(() => {
-        writeStore(NOTES_KEY, notes)
-      }, [notes])
-
-      useEffect(() => {
-        writeStore(PREFS_KEY, { color, tab })
-      }, [color, tab])
-
-      // Another window of the same page may have changed notes or preferences.
-      useEffect(() => {
-        const sync = (event) => {
-          if (event.key === NOTES_KEY) {
-            setNotes(loadState().notes)
-          } else if (event.key === PREFS_KEY) {
-            const prefs = loadState()
-            setColor(prefs.color)
-            setTab(prefs.tab)
-          }
+        const tick = () => setClock((value) => (value + 1) % 1000000)
+        const timer = window.setInterval(tick, 60000)
+        const onVisible = () => {
+          if (!document.hidden) tick()
         }
-        window.addEventListener('storage', sync)
-        return () => window.removeEventListener('storage', sync)
+        document.addEventListener('visibilitychange', onVisible)
+        return () => {
+          window.clearInterval(timer)
+          document.removeEventListener('visibilitychange', onVisible)
+        }
       }, [])
 
-      // A bookmark belongs to one Session; archiving that Session removes it.
-      const archivedIds = workspace.phase === 'ready' ? workspace.archivedSessionIds : null
-      useEffect(() => {
-        if (archivedIds === null) return
-        const archived = new Set(archivedIds)
-        const doomed = bookmarks.filter((bookmark) => archived.has(bookmark.sessionId))
-        if (doomed.length === 0) return
-        bridge.bookmarkStore.purge(doomed.map((bookmark) => bookmark.id))
-        showToast(doomed.length === 1 ? t('bookmarkArchivedRemovedOne') : t('bookmarkArchivedRemoved', { n: doomed.length }))
-      }, [archivedIds, bookmarks, bridge, t])
-
-      // The visible page owns the archive toast; the plugin-level listener in
-      // `apply` covers the case where the user archives a Session while this
-      // page is closed. On mount, report a purge that happened while closed.
-      useEffect(() => {
-        bridge.mountedPages += 1
-        const pending = bridge.pendingArchiveNotice + bridge.cleanupArchived()
-        bridge.pendingArchiveNotice = 0
-        if (pending > 0) {
-          showToast(pending === 1 ? t('bookmarkArchivedRemovedOne') : t('bookmarkArchivedRemoved', { n: pending }))
-        }
-        return () => {
-          bridge.mountedPages -= 1
-          const leftover = bridge.cleanupArchived()
-          if (leftover > 0) bridge.pendingArchiveNotice += leftover
-        }
-      }, [bridge])
-
-      useEffect(() => () => window.clearTimeout(toastTimer.current), [])
-
-      function showToast(message, action = null) {
-        window.clearTimeout(toastTimer.current)
-        setToast({ message, action })
-        toastTimer.current = window.setTimeout(() => setToast(null), TOAST_MS)
-      }
-
-      function dismissToast() {
-        window.clearTimeout(toastTimer.current)
-        setToast(null)
-      }
-
-      function addNote() {
+      function saveDraft() {
         const text = draft.trim()
         if (text === '') {
           composerRef.current?.focus()
           return
         }
-        const now = Date.now()
-        setNotes((prev) => [{ id: newId(), text: text.slice(0, MAX_TEXT), color, pinned: false, createdAt: now, updatedAt: now }, ...prev])
+        store.addNote(text, state.color)
         setDraft('')
-        showToast(t('saved'))
         composerRef.current?.focus()
       }
 
-      function togglePin(note) {
-        setNotes((prev) => prev.map((item) => (item.id === note.id ? { ...item, pinned: !item.pinned, updatedAt: Date.now() } : item)))
+      /** After a card leaves its shelf, keep the keyboard on the next survivor. */
+      function focusCardAt(index) {
+        window.requestAnimationFrame(() => {
+          const cards = document.querySelectorAll('.sw-wall .sw-note-text')
+          const target = cards[Math.min(index, Math.max(0, cards.length - 1))]
+          if (target !== undefined) {
+            target.focus()
+            return
+          }
+          if (composerRef.current !== null) {
+            composerRef.current.focus()
+            return
+          }
+          document.getElementById('sticky-wall-view-' + store.getSnapshot().view)?.focus()
+        })
       }
 
-      function removeNote(note) {
-        setNotes((prev) => prev.filter((item) => item.id !== note.id))
-        setEditing((current) => (current !== null && current.id === note.id ? null : current))
-        showToast(t('deleted'), {
-          label: t('undo'),
-          run: () => setNotes((prev) => (prev.some((item) => item.id === note.id) ? prev : [note, ...prev])),
-        })
+      function removeNote(note, index) {
+        store.removeNote(note.id)
+        toastApi.deleted(note)
+        focusCardAt(index)
+      }
+
+      /** Leaving the wall is reversible; the note is kept, only its state changes. */
+      function toggleDone(note, index) {
+        store.toggleDone(note.id)
+        toastApi.undoable(t(note.done ? 'noteRestored' : 'noteDone'), () => store.toggleDone(note.id))
+        focusCardAt(index)
       }
 
       async function copyNote(note) {
         try {
           await navigator.clipboard.writeText(note.text)
-          showToast(t('copied'))
+          toastApi.info(t('copied'))
         } catch (_error) {
-          showToast(t('copyFailed'))
+          toastApi.info(t('copyFailed'))
         }
       }
 
-      function startEdit(note) {
-        setEditing({ id: note.id, text: note.text, color: note.color })
-      }
+      const wall = h(
+        'div',
+        { className: 'sw-wall', role: 'list' },
+        visible.map((note, index) => h(NoteCard, {
+          key: note.id,
+          t,
+          note,
+          onEdit: (item) => editor.openEdit(item),
+          onPin: (item) => store.togglePin(item.id),
+          onDone: (item) => toggleDone(item, index),
+          onCopy: copyNote,
+          onDelete: (item) => removeNote(item, index),
+        })),
+      )
 
-      function saveEdit() {
-        const current = editing
-        if (current === null) return
-        const text = current.text.trim()
-        setEditing(null)
-        if (text === '') return
-        setNotes((prev) => prev.map((item) => (item.id === current.id ? { ...item, text: text.slice(0, MAX_TEXT), color: current.color, updatedAt: Date.now() } : item)))
-        showToast(t('saved'))
-      }
-
-      function switchTab(next) {
-        if (next === tab) return
-        setTab(next)
-        setQuery('')
-      }
-
-      function titleOf(sessionId, fallback) {
-        return sessionList.byId[sessionId]?.displayTitle || fallback || t('bookmarkSessionUnknown')
-      }
-
-      function openBookmarkSession(sessionId) {
-        if (bridge.isArchived(sessionId)) {
-          showToast(t('bookmarkOpenFailed'))
-          return
-        }
-        try {
-          bridge.uiWorkspace.openSession(sessionId)
-        } catch (_error) {
-          showToast(t('bookmarkOpenFailed'))
-        }
-      }
-
-      function jumpBookmark(bookmark) {
-        if (bridge.isArchived(bookmark.sessionId)) {
-          showToast(t('bookmarkOpenFailed'))
-          return
-        }
-        if (!bridge.jumpToBookmark(bookmark)) showToast(t('bookmarkJumpFailed'))
-      }
-
-      async function copyBookmark(bookmark) {
-        try {
-          await navigator.clipboard.writeText(bookmark.text)
-          showToast(t('bookmarkCopied'))
-        } catch (_error) {
-          showToast(t('bookmarkCopyFailed'))
-        }
-      }
-
-      function removeBookmark(bookmark) {
-        bridge.bookmarkStore.remove(bookmark.id)
-        showToast(t('bookmarkDeleted'), {
-          label: t('undo'),
-          focus: true,
-          run: () => {
-            if (bridge.isArchived(bookmark.sessionId)) return t('bookmarkRestoreFailed')
-            bridge.bookmarkStore.restore(bookmark)
-            return undefined
-          },
-        })
-      }
-
-      const editActions = {
-        text: (value) => setEditing((current) => (current === null ? current : { ...current, text: value })),
-        color: (next) => setEditing((current) => (current === null ? current : { ...current, color: next })),
-        save: saveEdit,
-        cancel: () => setEditing(null),
-      }
-
-      const visible = useMemo(() => (tab === 'notes' ? visibleNotes(notes, query) : []), [tab, notes, query])
-      const bookmarkRows = useMemo(() => visibleBookmarks(bookmarks, query, titleOf), [bookmarks, query, titleOf])
-      const bookmarkGroups = useMemo(() => groupBookmarks(bookmarkRows, titleOf), [bookmarkRows, titleOf])
-      const signature = tab + '|' + visible.map((note) => note.id + ':' + note.updatedAt).join('|')
-      useWallMasonry(wallRef, signature)
-
-      const total = tab === 'notes' ? notes.length : bookmarks.length
-      const unit = total === 1
-        ? t(tab === 'notes' ? 'countUnitOne' : 'bookmarkCountUnitOne')
-        : t(tab === 'notes' ? 'countUnit' : 'bookmarkCountUnit')
-      const countTitle = tab === 'notes' ? t('autoSaved') : t('bookmarkHint')
-      const searchPlaceholder = tab === 'notes' ? t('searchPlaceholder') : t('bookmarkSearchPlaceholder')
-      const searchLabel = tab === 'notes' ? t('searchLabel') : t('bookmarkSearchLabel')
+      const empty = h(EmptyState, {
+        t,
+        view: state.view,
+        filtered,
+        keys,
+        allDone: openRows.length === 0 && doneRows.length > 0,
+        otherCount: otherRows.length,
+        otherView,
+        onOther: () => store.setView(otherView),
+      })
 
       return h(
         'section',
@@ -1262,14 +930,27 @@ window.__ModuleLoader__.load({
           h(
             'div',
             { className: 'sw-content' },
+            // Title, search, and the shelf switch stick to the top of the
+            // scroll container; the composer may scroll away with the cards.
             h(
-              'header',
-              { className: 'sw-head' },
-              h('h1', { className: 'sw-title' }, t('title')),
+              'div',
+              { className: 'sw-bar' },
               h(
-                'div',
-                { className: 'sw-head-tools' },
-                h('span', { className: 'sw-count', title: countTitle }, h(Glyph, { name: tab === 'notes' ? 'check' : 'bookmark', size: 12 }), h('span', null, total + ' ' + unit)),
+                'header',
+                { className: 'sw-head' },
+                h(
+                  'div',
+                  { className: 'sw-head-main' },
+                  h('h1', { className: 'sw-title' }, t('title')),
+                  keys === null
+                    ? null
+                    : h(
+                      'span',
+                      { className: 'sw-kbd-hint', title: t('capture') },
+                      h(Keycaps, { keys }),
+                      h('span', { className: 'sw-kbd-label' }, t('captureKeyHintLabel')),
+                    ),
+                ),
                 h(
                   'label',
                   { className: 'sw-search' },
@@ -1277,8 +958,8 @@ window.__ModuleLoader__.load({
                   h('input', {
                     type: 'search',
                     value: query,
-                    placeholder: searchPlaceholder,
-                    'aria-label': searchLabel,
+                    placeholder: t('search'),
+                    'aria-label': t('search'),
                     onChange: (event) => setQuery(event.target.value),
                   }),
                   query === ''
@@ -1286,853 +967,526 @@ window.__ModuleLoader__.load({
                     : h('button', { type: 'button', className: 'sw-search-clear', 'aria-label': t('clearSearch'), onClick: () => setQuery('') }, h(Glyph, { name: 'close', size: 12 })),
                 ),
               ),
+              state.writable ? null : h('p', { className: 'sw-warn', role: 'status' }, t('storageBlocked')),
+              h(ViewTabs, {
+                t,
+                view: state.view,
+                counts: { open: openRows.length, done: doneRows.length },
+                onChange: (next) => store.setView(next),
+              }),
             ),
-            h(Tabs, { t, tab, noteCount: notes.length, bookmarkCount: bookmarks.length, onChange: switchTab }),
             h(
               'div',
-              { key: 'tabpanel', id: 'sticky-wall-panel-' + tab, role: 'tabpanel', 'aria-labelledby': 'sticky-wall-tab-' + tab },
-              tab === 'notes'
-                ? [
-                  h(Composer, { key: 'composer', t, draft, color, inputRef: composerRef, onDraft: setDraft, onColor: setColor, onSave: addNote }),
-                  visible.length === 0
-                    ? h('div', { key: 'empty' }, emptyState(t, query.trim() !== ''))
-                    : h(
-                        'div',
-                        { key: 'wall', className: 'sw-wall', role: 'list', ref: wallRef },
-                        visible.map((note) =>
-                          h(NoteCard, {
-                            key: note.id,
-                            note,
-                            t,
-                            edit: editing !== null && editing.id === note.id ? editing : null,
-                            onPin: togglePin,
-                            onCopy: copyNote,
-                            onStartEdit: startEdit,
-                            onDelete: removeNote,
-                            onEdit: editActions,
-                          }),
-                        ),
-                      ),
-                ]
-              : bookmarkRows.length === 0
-                ? [h('div', { key: 'empty' }, bookmarkEmptyState(t, query.trim() !== ''))]
-                : [
-                    h('p', { key: 'hint', className: 'sw-bookmark-hint' }, t('bookmarkHint')),
-                    h(
-                      'div',
-                      { key: 'groups', className: 'sw-bookmarks' },
-                      bookmarkGroups.map((group) =>
-                          h(
-                            'section',
-                            { key: group.sessionId, className: 'sw-bookmark-group' },
-                            h(
-                              'header',
-                              { className: 'sw-bookmark-group-head' },
-                              h(
-                                'button',
-                                {
-                                  type: 'button',
-                                  className: 'sw-bookmark-session',
-                                  title: t('bookmarkOpen'),
-                                  onClick: () => openBookmarkSession(group.sessionId),
-                                },
-                                h(Glyph, { name: 'bookmark', size: 12 }),
-                                h('span', { className: 'sw-bookmark-session-text' }, group.title),
-                              ),
-                              h('span', { className: 'sw-bookmark-group-count' }, group.items.length + ' ' + t(group.items.length === 1 ? 'bookmarkCountUnitOne' : 'bookmarkCountUnit')),
-                            ),
-                            h(
-                              'div',
-                              { className: 'sw-bookmark-list', role: 'list' },
-                              group.items.map((bookmark) =>
-                                h(BookmarkCard, {
-                                  key: bookmark.id,
-                                  bookmark,
-                                  color: group.color,
-                                  t,
-                                  onJump: jumpBookmark,
-                                  onCopy: copyBookmark,
-                                  onDelete: removeBookmark,
-                                }),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
+              { id: 'sticky-wall-panel-' + state.view, role: 'tabpanel', 'aria-labelledby': 'sticky-wall-view-' + state.view },
+              state.view === 'open'
+                ? h(
+                  React.Fragment,
+                  null,
+                  h(NoteEditor, {
+                    t,
+                    value: draft,
+                    color: state.color,
+                    hint: t('composerHint'),
+                    saveLabel: t('save'),
+                    submitOnEnter: false,
+                    autoFocus: false,
+                    editing: false,
+                    inputRef: composerRef,
+                    onValue: setDraft,
+                    onColor: (color) => store.setColor(color),
+                    onSave: saveDraft,
+                  }),
+                  visible.length === 0 ? empty : wall,
+                )
+                : h(
+                  React.Fragment,
+                  null,
+                  h('p', { className: 'sw-done-hint' }, t('doneHint')),
+                  visible.length === 0 ? empty : wall,
+                ),
             ),
           ),
         ),
-        toast === null
+      )
+    }
+
+    // ── toast ──────────────────────────────────────────────────────────────
+
+    /**
+     * The one status line, mounted at the frame level so leaving the wall does
+     * not throw away a pending delete undo. A delete toast outranks every other
+     * message until it expires, and deleting several notes keeps them all in
+     * one undo.
+     */
+    function ToastHost({ toast, toastApi }) {
+      const current = useSyncExternalStore(toast.subscribe, toast.get)
+
+      function runAction() {
+        const value = toast.get()
+        if (value === null || value.action === null) return
+        value.action.run()
+        toastApi.dismiss()
+      }
+
+      // Cmd/Ctrl+Z is the keyboard twin of the visible Undo, except inside a
+      // text field where the field's own undo must win.
+      useEffect(() => {
+        if (current === null || current.action === null) return undefined
+        const onKey = (event) => {
+          if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'z') return
+          const active = document.activeElement
+          if (active !== null && (active.tagName === 'TEXTAREA' || active.tagName === 'INPUT' || active.isContentEditable)) return
+          event.preventDefault()
+          runAction()
+        }
+        window.addEventListener('keydown', onKey)
+        return () => window.removeEventListener('keydown', onKey)
+      }, [current])
+
+      if (current === null) return null
+      return h(
+        'div',
+        { className: 'sw-toast', role: 'status', 'aria-live': 'polite' },
+        h('span', null, current.message),
+        current.action === null
           ? null
-          : h(
+          : h('button', { type: 'button', className: 'sw-toast-action', onClick: runAction }, current.action.label),
+      )
+    }
+
+    // ── editor ─────────────────────────────────────────────────────────────
+
+    /**
+     * The one dialog. It is mounted for the whole page life through
+     * `shell.overlay`, renders nothing while closed, and serves both jobs:
+     * capture from anywhere, and editing a note in place instead of sending
+     * the reader back to the top of a long wall.
+     */
+    function EditorOverlay({ t, store, editor, hotkey }) {
+      const open = useSyncExternalStore(editor.subscribe, editor.get)
+      const state = useSyncExternalStore(store.subscribe, store.getSnapshot)
+      const keys = useSyncExternalStore(hotkey.subscribe, hotkey.get)
+      const [draft, setDraft] = useState('')
+      const [color, setColor] = useState('yellow')
+      const inputRef = useRef(null)
+      const returnRef = useRef(null)
+      const panelRef = useRef(null)
+      /** What the dialog opened with, so a backdrop click can tell "untouched". */
+      const initialRef = useRef({ text: '', color: 'yellow' })
+
+      const openKey = open === null ? '' : open.type === 'edit' ? 'edit:' + open.id : 'create'
+      const target = open !== null && open.type === 'edit' ? state.notes.find((note) => note.id === open.id) : undefined
+
+      // Seed the dialog once per opening, before paint, and focus it there:
+      // an external change must not overwrite text the reader is typing, and
+      // opening must never flash the previous draft.
+      useLayoutEffect(() => {
+        if (open === null) return undefined
+        const previous = document.activeElement
+        returnRef.current = previous instanceof HTMLElement ? previous : null
+        const note = open.type === 'edit'
+          ? store.getSnapshot().notes.find((item) => item.id === open.id)
+          : undefined
+        const initialText = note === undefined ? '' : note.text
+        const initialColor = note === undefined ? store.getSnapshot().color : note.color
+        initialRef.current = { text: initialText, color: initialColor }
+        setDraft(initialText)
+        setColor(initialColor)
+        inputRef.current?.focus()
+        return () => {
+          const node = returnRef.current
+          if (node !== null && node.isConnected) node.focus()
+        }
+      }, [openKey, store])
+
+      // Escape closes before the app's own handlers see it, so a pending
+      // double-Escape sequence cannot fire while the dialog is open.
+      useEffect(() => {
+        if (open === null) return undefined
+        const onKey = (event) => {
+          if (event.key !== 'Escape') return
+          event.preventDefault()
+          event.stopPropagation()
+          editor.close()
+        }
+        window.addEventListener('keydown', onKey, true)
+        return () => window.removeEventListener('keydown', onKey, true)
+      }, [open, editor])
+
+      if (open === null) return null
+
+      const editing = open.type === 'edit'
+      const title = t(editing ? 'editorTitleEdit' : 'editorTitleCreate')
+
+      function trapTab(event) {
+        if (event.key !== 'Tab') return
+        const panel = panelRef.current
+        if (panel === null) return
+        const focusables = Array.from(panel.querySelectorAll('button:not(:disabled), textarea:not(:disabled)'))
+        if (focusables.length === 0) return
+        const first = focusables[0]
+        const last = focusables[focusables.length - 1]
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault()
+          last.focus()
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault()
+          first.focus()
+        }
+      }
+
+      function save() {
+        const text = draft.trim()
+        if (text === '') {
+          // A quick capture dismissed with an empty Enter should just close;
+          // an edit keeps the dialog open so nothing is lost by accident.
+          if (!editing) editor.close()
+          else inputRef.current?.focus()
+          return
+        }
+        if (editing) {
+          store.editNote(open.id, text, color, target?.createdAt)
+        } else {
+          store.addNote(text, color)
+          // A capture from the Done shelf must be visible where it landed.
+          if (store.getSnapshot().view === 'done') store.setView('open')
+        }
+        editor.close()
+      }
+
+      return h(
+        'div',
+        {
+          className: 'sw-overlay',
+          onMouseDown: (event) => {
+            if (event.target !== event.currentTarget) return
+            // A stray click outside the panel must not throw away a draft;
+            // Esc and the close button remain the explicit ways to discard it.
+            const initial = initialRef.current
+            const dirty = draft.trim() !== initial.text.trim() || color !== initial.color
+            if (!dirty) editor.close()
+          },
+        },
+        h(
+          'div',
+          {
+            className: 'sw-overlay-panel',
+            style: { '--sw-color': PAPER[color] },
+            role: 'dialog',
+            'aria-modal': 'true',
+            'aria-label': title,
+            ref: panelRef,
+            onKeyDown: trapTab,
+          },
+          h(
+            'div',
+            { className: 'sw-overlay-head' },
+            h('h2', { className: 'sw-overlay-title' }, title),
+            h('button', {
+              type: 'button',
+              className: 'sw-icon-button sw-overlay-close',
+              'aria-label': t('close'),
+              title: t('close'),
+              onClick: () => editor.close(),
+            }, h(Glyph, { name: 'close', size: 14 })),
+          ),
+          h(NoteEditor, {
+            t,
+            value: draft,
+            color,
+            hint: t(editing ? 'editHint' : 'captureHint'),
+            saveLabel: t(editing ? 'saveEdit' : 'save'),
+            submitOnEnter: !editing,
+            autoFocus: false,
+            editing,
+            inputRef,
+            onValue: setDraft,
+            onColor: setColor,
+            onSave: save,
+            onCancel: () => editor.close(),
+          }),
+          keys === null || editing
+            ? null
+            : h(
               'div',
-              { className: 'sw-toast', role: 'status', 'aria-live': 'polite' },
-              h('span', null, toast.message),
-              toast.action === null
-                ? null
-                : h(
-                    'button',
-                    {
-                      type: 'button',
-                      className: 'sw-toast-action',
-                      autoFocus: toast.action.focus === true,
-                      onClick: () => {
-                        const replacement = toast.action.run()
-                        if (typeof replacement === 'string' && replacement !== '') showToast(replacement)
-                        else dismissToast()
-                      },
-                    },
-                    toast.action.label,
-                  ),
+              { className: 'sw-overlay-foot' },
+              h(Keycaps, { keys }),
+              h('span', { className: 'sw-kbd-label' }, t('captureKeyHintLabel')),
             ),
+        ),
       )
     }
 
     // ── styles ─────────────────────────────────────────────────────────────
 
     /**
-     * Plugin-owned global stylesheet. Light and dark share one set of layout
-     * rules; only surfaces, borders, and paper tints change in the dark block.
+     * Plugin-owned global stylesheet. Light and dark share every layout rule;
+     * only surfaces, borders, and paper tints change in the dark block. The
+     * wall itself is a CSS multi-column box: the browser balances the columns,
+     * so the plugin never measures a card.
      */
     const STYLES = `
 .sw-page{position:relative;display:flex;flex-direction:column;width:100%;height:100%;min-height:0;overflow:hidden;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family,inherit);font-size:14px;line-height:1.6}
-.sw-scroll{flex:1;min-height:0;overflow:auto;scrollbar-gutter:stable;--dsh-scrollbar-width:9px;--dsh-scrollbar-thumb-border:2px}
+.sw-scroll{flex:1;min-height:0;overflow:auto;scrollbar-gutter:stable}
 .sw-content{max-width:1120px;margin:0 auto;padding:0 clamp(24px,4vw,48px) 72px}
-.sw-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px;padding-top:30px;margin-bottom:20px}
-[data-platform=darwin] .sw-head{padding-top:calc(30px + var(--dsh-frame-top-clearance,0px))}
+.sw-bar{position:sticky;top:0;z-index:3;padding-top:30px;margin-bottom:16px;background:var(--dsw-alias-bg-base)}
+[data-platform=darwin] .sw-bar{padding-top:calc(30px + var(--dsh-frame-top-clearance,0px))}
+.sw-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px;margin-bottom:16px}
+.sw-head-main{display:flex;flex-wrap:wrap;align-items:center;gap:12px;min-width:0}
 .sw-title{margin:0;font-size:22px;font-weight:600;line-height:30px;letter-spacing:-.01em}
-.sw-head-tools{display:flex;flex-wrap:wrap;align-items:center;gap:14px}
-.sw-count{display:inline-flex;align-items:center;gap:5px;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.sw-kbd-hint{display:inline-flex;align-items:center;gap:5px;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:20px;white-space:nowrap}
+.sw-kbd{display:inline-flex;align-items:center;justify-content:center;min-width:19px;height:19px;padding:0 5px;border:.5px solid var(--dsw-alias-border-l3);border-radius:4px;background:var(--dsw-alias-bg-layer-1);box-shadow:inset 0 -1px 0 var(--dsw-alias-border-l3);color:var(--dsw-alias-label-secondary);font:inherit;font-size:10px;line-height:1;font-variant-numeric:tabular-nums}
+.sw-kbd-plus{padding:0 1px;color:var(--dsw-alias-label-caption);font-size:11px;line-height:1}
+.sw-kbd-label{color:var(--dsw-alias-label-caption);font-size:12px;line-height:20px}
 .sw-search{display:flex;align-items:center;gap:6px;height:32px;padding:0 9px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);color:var(--dsw-alias-label-tertiary);transition:border-color .15s}
 .sw-search:hover{border-color:var(--dsw-alias-border-l4)}
 .sw-search:focus-within{border-color:var(--dsw-alias-state-business-primary)}
-.sw-search input{width:180px;min-width:0;padding:0;border:0;outline:none;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:13px}
+.sw-search input{width:200px;min-width:0;padding:0;border:0;outline:none;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:13px}
 .sw-search input::placeholder{color:var(--dsw-alias-label-caption)}
 .sw-search input::-webkit-search-cancel-button{display:none}
 .sw-search-clear{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0;border:0;border-radius:var(--dsw-radius-xs);background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer}
 .sw-search-clear:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
-.sw-composer{margin-bottom:24px;padding:10px 12px 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1);transition:border-color .15s}
-.sw-composer:focus-within{border-color:var(--dsw-alias-state-business-primary)}
-.sw-composer-input{display:block;width:100%;min-height:46px;max-height:220px;padding:4px 2px 8px;border:0;outline:none;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:14px;line-height:22px;resize:none;field-sizing:content;--dsh-scrollbar-width:9px;--dsh-scrollbar-thumb-border:2px}
-.sw-composer-input::placeholder{color:var(--dsw-alias-label-caption)}
-.sw-composer-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
-.sw-swatches{display:flex;align-items:center;gap:6px}
-.sw-swatch{width:16px;height:16px;padding:0;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-xs);background:var(--swatch);cursor:pointer;transition:border-color .12s,box-shadow .12s}
-.sw-swatch.is-small{width:13px;height:13px}
-.sw-swatch:hover{border-color:var(--dsw-alias-border-l4)}
-.sw-swatch.is-selected{border-color:var(--dsw-alias-label-primary);box-shadow:0 0 0 1px var(--dsw-alias-label-primary)}
-.sw-composer-actions{display:flex;align-items:center;gap:10px}
-.sw-hint{color:var(--dsw-alias-label-caption);font-size:12px;line-height:20px}
-.sw-button{display:inline-flex;align-items:center;justify-content:center;gap:5px;height:28px;padding:0 11px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:20px;white-space:nowrap;cursor:pointer;transition:background .15s,border-color .15s,opacity .15s}
-.sw-button:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}
-.sw-button:disabled{opacity:.5;cursor:default}
-.sw-button-primary{border-color:transparent;background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);font-weight:500}
-.sw-button-primary:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover)}
-.sw-wall{position:relative;width:100%;--sw-wall-gap:14px;--sw-wall-min:228px}
-.sw-note{position:absolute;top:0;left:0;box-sizing:border-box;display:flex;flex-direction:column;gap:6px;min-width:0;width:100%;padding:9px 12px 12px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);background:color-mix(in oklab,var(--sw-color) 10%,var(--dsw-alias-bg-layer-1));transition:background .15s,border-color .15s}
-.sw-note:hover{background:color-mix(in oklab,var(--sw-color) 14%,var(--dsw-alias-bg-layer-1));border-color:var(--dsw-alias-border-l4)}
-.sw-note-pinned{background:color-mix(in oklab,var(--sw-color) 15%,var(--dsw-alias-bg-layer-1));border-color:color-mix(in oklab,var(--sw-color) 38%,var(--dsw-alias-border-l3))}
-.sw-note-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:20px}
-.sw-note-left{display:flex;align-items:center;gap:5px;min-width:0}
-.sw-note-pin{display:inline-flex;flex:none;color:var(--dsw-alias-state-business-primary)}
-.sw-note-time{color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px;white-space:nowrap}
-.sw-note-actions{display:flex;align-items:center;gap:1px;opacity:0;transition:opacity .12s}
-.sw-note:hover .sw-note-actions,.sw-note:focus-within .sw-note-actions{opacity:1}
-.sw-icon-button{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer;transition:background .12s,color .12s}
-.sw-icon-button:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
-.sw-icon-button.is-active{color:var(--dsw-alias-state-business-primary)}
-.sw-icon-button.sw-danger:hover{background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--dsw-alias-state-error-primary)}
-.sw-note-body{flex:1;min-width:0;cursor:text}
-.sw-note-text{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;line-height:22px}
-.sw-note-edit{display:flex;flex-direction:column;gap:8px}
-.sw-note-textarea{width:100%;min-height:84px;max-height:320px;padding:6px 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-xs);outline:none;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:inherit;font-size:14px;line-height:22px;resize:vertical;field-sizing:content}
-.sw-note-textarea:focus{border-color:var(--dsw-alias-state-business-primary)}
-.sw-edit-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
-.sw-edit-actions{display:flex;align-items:center;gap:6px}
-.sw-edit-actions .sw-button{height:26px;padding:0 10px;font-size:12px}
-.sw-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:72px 24px;text-align:center;color:var(--dsw-alias-label-tertiary)}
-.sw-empty-title{margin:0;color:var(--dsw-alias-label-secondary);font-size:14px;font-weight:600;line-height:22px}
-.sw-empty-body{max-width:380px;margin:0;font-size:13px;line-height:21px}
-.sw-tabs{display:flex;align-items:center;gap:2px;margin:-2px 0 20px;border-bottom:.5px solid var(--dsw-alias-border-l3)}
+.sw-warn{margin:0 0 16px;padding:8px 10px;border:.5px solid color-mix(in srgb,var(--dsw-alias-state-warn-primary) 45%,transparent);border-radius:var(--dsw-radius-sm);background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 8%,transparent);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}
+.sw-tabs{display:flex;align-items:center;gap:2px;margin:0;border-bottom:.5px solid var(--dsw-alias-border-l3)}
 .sw-tab{position:relative;display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 10px;border:0;border-radius:var(--dsw-radius-sm) var(--dsw-radius-sm) 0 0;background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:13px;line-height:20px;cursor:pointer;transition:background .12s,color .12s}
 .sw-tab:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 .sw-tab.is-active{color:var(--dsw-alias-label-primary);font-weight:500}
 .sw-tab.is-active::after{content:'';position:absolute;right:8px;bottom:-1px;left:8px;height:2px;border-radius:2px;background:var(--dsw-alias-state-business-primary)}
-.sw-tab-count{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 4px;border-radius:999px;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-tertiary);font-size:10px;line-height:16px;font-variant-numeric:tabular-nums}
+.sw-tab-count{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 4px;border-radius:3px;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-tertiary);font-size:10px;line-height:16px;font-variant-numeric:tabular-nums}
 .sw-tab.is-active .sw-tab-count{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 14%,transparent);color:var(--dsw-alias-state-business-primary)}
-.sw-bookmark-hint{margin:-4px 0 18px;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:20px}
-.sw-bookmarks{display:flex;flex-direction:column;gap:20px;padding-bottom:8px}
-.sw-bookmark-group{display:flex;flex-direction:column;gap:8px;min-width:0}
-.sw-bookmark-group-head{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:26px}
-.sw-bookmark-session{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%;padding:3px 7px 3px 5px;border:0;border-radius:var(--dsw-radius-xs);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;line-height:18px;cursor:pointer;transition:background .12s,color .12s}
-.sw-bookmark-session:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
-.sw-bookmark-session svg{color:var(--dsw-alias-label-tertiary)}
-.sw-bookmark-session-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sw-bookmark-group-count{flex:none;color:var(--dsw-alias-label-caption);font-size:11px;line-height:18px;font-variant-numeric:tabular-nums}
-.sw-bookmark-list{display:flex;flex-direction:column;gap:8px}
-.sw-bookmark{position:relative;display:flex;flex-direction:column;gap:6px;min-width:0;padding:9px 12px 9px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);background:color-mix(in oklab,var(--sw-color) 9%,var(--dsw-alias-bg-layer-1));transition:background .15s,border-color .15s;cursor:pointer}
-.sw-bookmark:hover{background:color-mix(in oklab,var(--sw-color) 13%,var(--dsw-alias-bg-layer-1));border-color:var(--dsw-alias-border-l4)}
-.sw-bookmark-text{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:5;width:100%;margin:0;padding:0;border:0;background:transparent;overflow:hidden;white-space:pre-wrap;overflow-wrap:anywhere;text-align:left;color:var(--dsw-alias-label-primary);font-family:inherit;font-size:14px;line-height:22px;cursor:pointer;appearance:none}
-.sw-bookmark-text.is-expanded{display:block;overflow:visible}
-.sw-bookmark-meta{display:flex;align-items:center;gap:8px;min-width:0}
-.sw-bookmark-turn{color:var(--dsw-alias-label-caption);font-size:11px;line-height:16px;white-space:nowrap}
-.sw-bookmark-toggle{align-self:flex-start;padding:0;border:0;background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:12px;line-height:18px;cursor:pointer}
-.sw-bookmark-toggle:hover{color:var(--dsw-alias-label-primary)}
-.sw-bookmark-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:20px}
-.sw-bookmark-time{color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px;white-space:nowrap}
-.sw-bookmark-actions{display:flex;align-items:center;gap:1px;opacity:0;transition:opacity .12s}
-.sw-bookmark:hover .sw-bookmark-actions,.sw-bookmark:focus-within .sw-bookmark-actions{opacity:1}
-.sw-select-bar{display:inline-flex;align-items:center;gap:2px;padding:2px;border-radius:999px;background:var(--dsw-alias-button-floating-fill);--dsw-elevation-stroke-color:var(--dsw-alias-border-l3);box-shadow:var(--dsw-elevation-panel);color:var(--dsw-alias-label-primary)}
-.sw-select-button{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 10px;border:0;border-radius:999px;background:transparent;color:inherit;font:var(--dsw-font-xs-13);line-height:20px;white-space:nowrap;cursor:pointer;transition:background .12s}
-.sw-select-button:hover{background:var(--dsw-alias-button-floating-hover)}
-.sw-select-button:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px;background:var(--dsw-alias-button-floating-hover)}
-.sw-select-divider{flex:none;width:1px;height:14px;background:var(--dsw-alias-border-l3)}
-.sw-select-bookmark{font-weight:500}
-.sw-select-status{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
-.sw-bookmark-jump{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:3px;border-radius:6px;transition:outline-color .2s}
-/* The bookmark locator is only the yellow frame around the selected words.
-   Its ink is tuned separately for the light and dark app themes; no label,
-   badge, or close control is attached. */
-.sw-jump-locator{position:fixed;inset:0;z-index:2147483000;pointer-events:none}
-.sw-jump-locator[hidden]{display:none}
-.sw-jump-locator-box{
-  --sw-jump-outline:#b97b00;
-  --sw-jump-fill:rgba(255,193,7,.18);
-  --sw-jump-halo:rgba(185,123,0,.18);
-  position:fixed;box-sizing:border-box;border:2px solid var(--sw-jump-outline);border-radius:5px;background:var(--sw-jump-fill);box-shadow:0 0 0 1px var(--sw-jump-halo);pointer-events:none;animation:sw-jump-fade .15s ease-out;
-}
-body[data-ds-dark-theme] .sw-jump-locator-box{
-  --sw-jump-outline:#ffd54f;
-  --sw-jump-fill:rgba(255,213,79,.22);
-  --sw-jump-halo:rgba(255,213,79,.18);
-}
-@keyframes sw-jump-fade{from{opacity:0}to{opacity:1}}
-@media (prefers-reduced-motion:reduce){.sw-jump-locator-box{animation:none}}
-.sw-toast{position:absolute;bottom:22px;left:50%;z-index:2;display:flex;align-items:center;gap:10px;max-width:min(560px,calc(100% - 48px));padding:8px 10px 8px 12px;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-toast-bg);color:var(--dsw-alias-toast-label);box-shadow:var(--dsw-shadow-lv2);font-size:13px;line-height:20px;transform:translateX(-50%)}
+.sw-composer{margin-bottom:22px;padding:10px 12px 8px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1);transition:border-color .15s}
+.sw-composer:focus-within{border-color:var(--dsw-alias-state-business-primary)}
+.sw-composer.is-editing{border-color:color-mix(in srgb,var(--sw-color,#F2C14E) 58%,var(--dsw-alias-border-l3))}
+.sw-composer-input{display:block;width:100%;min-height:46px;max-height:220px;padding:4px 2px 8px;border:0;outline:none;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:14px;line-height:22px;resize:none;overflow:auto;field-sizing:content}
+.sw-composer-input::placeholder{color:var(--dsw-alias-label-caption)}
+.sw-composer-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
+.sw-swatches{display:flex;align-items:center;gap:4px}
+.sw-swatch{position:relative;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:6px;background:transparent;cursor:pointer;transition:background .12s}
+.sw-swatch::after{content:'';width:16px;height:16px;box-sizing:border-box;border:1px solid var(--dsw-alias-border-l2);border-radius:4px;background:var(--swatch);transition:border-color .12s,box-shadow .12s}
+.sw-swatch:hover{background:var(--dsw-alias-interactive-bg-hover)}
+.sw-swatch:hover::after{border-color:var(--dsw-alias-border-l4)}
+.sw-swatch.is-selected::after{border-color:var(--dsw-alias-label-primary);box-shadow:0 0 0 1px var(--dsw-alias-label-primary)}
+.sw-composer-actions{display:flex;align-items:center;gap:10px}
+.sw-hint{color:var(--dsw-alias-label-caption);font-size:12px;line-height:20px}
+.sw-button{display:inline-flex;align-items:center;justify-content:center;height:28px;padding:0 11px;border:.5px solid var(--dsw-alias-border-l3);border-radius:6px;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:20px;white-space:nowrap;cursor:pointer;transition:background .15s,border-color .15s,opacity .15s}
+.sw-button:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}
+.sw-button:disabled{opacity:.45;cursor:default}
+.sw-button-primary{border-color:transparent;background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);font-weight:500}
+.sw-button-primary:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover)}
+.sw-done-hint{margin:-2px 0 16px;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:20px}
+.sw-wall{column-width:220px;column-gap:14px}
+.sw-note{position:relative;box-sizing:border-box;display:flex;flex-direction:column;gap:6px;width:100%;margin:0 0 14px;padding:9px 12px 12px;break-inside:avoid;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);background:color-mix(in oklab,var(--sw-color) 10%,var(--dsw-alias-bg-layer-1));transition:background .15s,border-color .15s}
+.sw-note:hover{background:color-mix(in oklab,var(--sw-color) 14%,var(--dsw-alias-bg-layer-1));border-color:var(--dsw-alias-border-l4)}
+.sw-note.is-pinned{background:color-mix(in oklab,var(--sw-color) 15%,var(--dsw-alias-bg-layer-1));border-color:color-mix(in oklab,var(--sw-color) 38%,var(--dsw-alias-border-l3))}
+.sw-note.is-done{background:color-mix(in oklab,var(--sw-color) 5%,var(--dsw-alias-bg-layer-1))}
+.sw-note-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:20px}
+.sw-note-meta{display:flex;align-items:center;gap:5px;min-width:0}
+.sw-note-status{display:inline-flex;flex:none;color:var(--dsw-alias-state-business-primary)}
+.sw-note-status.is-done{color:var(--dsw-alias-state-success-primary)}
+.sw-note-time{color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.sw-note-actions{position:absolute;top:6px;right:39px;display:flex;align-items:center;gap:1px;padding:2px;border-radius:6px;background:var(--dsw-alias-bg-layer-1);opacity:0;pointer-events:none;transition:opacity .12s}
+.sw-note:hover .sw-note-actions,.sw-note:focus-within .sw-note-actions{opacity:1;pointer-events:auto}
+.sw-note-check{flex:none;color:var(--dsw-alias-label-tertiary)}
+.sw-note-check:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-state-business-primary)}
+.sw-note.is-done .sw-note-check{color:var(--dsw-alias-state-success-primary)}
+.sw-note-text{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:12;width:100%;margin:0;padding:0;border:0;background:transparent;overflow:hidden;white-space:pre-wrap;overflow-wrap:anywhere;text-align:left;color:var(--dsw-alias-label-primary);font-family:inherit;font-size:14px;line-height:22px;cursor:text;appearance:none}
+.sw-note.is-done .sw-note-text{color:var(--dsw-alias-label-secondary)}
+.sw-icon-button{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer;transition:background .12s,color .12s}
+.sw-icon-button:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.sw-icon-button.is-active{color:var(--dsw-alias-state-business-primary)}
+.sw-icon-button.is-danger:hover{background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--dsw-alias-state-error-primary)}
+.sw-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:64px 24px;text-align:center;color:var(--dsw-alias-label-tertiary)}
+.sw-empty-title{margin:0;color:var(--dsw-alias-label-secondary);font-size:14px;font-weight:600;line-height:22px}
+.sw-empty-body{max-width:430px;margin:0;font-size:13px;line-height:21px}
+.sw-empty-other{display:flex;flex-direction:column;align-items:center;gap:6px;margin-top:12px}
+.sw-empty-hint{margin:0;color:var(--dsw-alias-label-caption);font-size:12px;line-height:18px}
+.sw-empty-action{padding:0;border:0;background:transparent;color:var(--dsw-alias-state-business-primary);font:inherit;font-size:13px;line-height:20px;cursor:pointer}
+.sw-empty-action:hover{text-decoration:underline}
+.sw-overlay{position:fixed;inset:0;z-index:60;display:flex;align-items:flex-start;justify-content:center;padding:11vh 24px 24px;background:color-mix(in srgb,var(--dsw-alias-bg-base) 74%,transparent);pointer-events:auto;animation:sw-fade .12s ease-out}
+.sw-overlay-panel{display:flex;flex-direction:column;width:100%;max-width:560px;max-height:78vh;padding:12px;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-bg-layer-1);box-shadow:var(--dsw-elevation-panel);overflow:auto}
+.sw-overlay-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 2px 8px}
+.sw-overlay-title{margin:0;font-size:14px;font-weight:600;line-height:22px}
+.sw-overlay .sw-composer{display:flex;flex-direction:column;margin:0;padding:2px 4px 0;border:0;background:transparent}
+.sw-overlay .sw-composer-input{max-height:46vh}
+.sw-overlay-foot{display:flex;align-items:center;justify-content:flex-end;gap:6px;margin-top:10px;padding-top:8px;border-top:.5px solid var(--dsw-alias-border-l2)}
+@keyframes sw-fade{from{opacity:0}to{opacity:1}}
+.sw-toast{position:fixed;bottom:22px;left:50%;z-index:70;display:flex;align-items:center;gap:10px;max-width:min(560px,calc(100% - 48px));padding:8px 10px 8px 12px;border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-toast-bg);color:var(--dsw-alias-toast-label);box-shadow:var(--dsw-shadow-lv2);font-size:13px;line-height:20px;transform:translateX(-50%)}
 .sw-toast span{min-width:0;overflow-wrap:anywhere}
-.sw-toast-action{flex:none;height:26px;padding:0 10px;border:0;border-radius:var(--dsw-radius-xs);background:transparent;color:var(--dsw-alias-toast-action);font:inherit;font-size:13px;font-weight:500;cursor:pointer}
+.sw-toast-action{flex:none;height:26px;padding:0 10px;border:0;border-radius:4px;background:transparent;color:var(--dsw-alias-toast-action);font:inherit;font-size:13px;font-weight:500;cursor:pointer}
 .sw-toast-action:hover{background:color-mix(in srgb,var(--dsw-alias-toast-label) 10%,transparent)}
-.sw-page :focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
-.sw-composer-input:focus-visible,.sw-note-textarea:focus-visible,.sw-search input:focus-visible{outline:none}
-@media (hover:none){.sw-note-actions,.sw-bookmark-actions{opacity:1}}
-@media (width<=760px){.sw-search input{width:120px}.sw-wall{--sw-wall-min:200px}.sw-content{padding-bottom:48px}.sw-bookmark-session{max-width:calc(100% - 64px)}}
-@media (prefers-reduced-motion:reduce){.sw-note,.sw-swatch,.sw-button,.sw-icon-button,.sw-search,.sw-composer,.sw-tab,.sw-bookmark,.sw-select-button,.sw-bookmark-toggle{transition:none}}
-/* Dark palette: the same layout, mixed against the raised dark layers. The
-   light layers are all white, so paper tints there need a white base; here
-   they need the dark surface, or every note turns into a pale sticker. */
-body[data-ds-dark-theme] .sw-note{background:color-mix(in oklab,var(--sw-color) 14%,var(--dsw-alias-bg-layer-2));border-color:var(--dsw-alias-border-l2)}
-body[data-ds-dark-theme] .sw-note:hover{background:color-mix(in oklab,var(--sw-color) 18%,var(--dsw-alias-bg-layer-2))}
-body[data-ds-dark-theme] .sw-note-pinned{background:color-mix(in oklab,var(--sw-color) 17%,var(--dsw-alias-bg-layer-2))}
-body[data-ds-dark-theme] .sw-bookmark{background:color-mix(in oklab,var(--sw-color) 14%,var(--dsw-alias-bg-layer-2));border-color:var(--dsw-alias-border-l2)}
-body[data-ds-dark-theme] .sw-bookmark:hover{background:color-mix(in oklab,var(--sw-color) 18%,var(--dsw-alias-bg-layer-2))}
-body[data-ds-dark-theme] .sw-composer{background:var(--dsw-alias-bg-layer-2)}
+.sw-page :focus-visible,.sw-overlay :focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
+.sw-composer-input:focus-visible,.sw-search input:focus-visible{outline:none}
+@media (hover:none){.sw-note-actions{opacity:1;pointer-events:auto}}
+@media (width<=760px){.sw-search input{width:120px}.sw-wall{column-width:180px}.sw-content{padding-bottom:48px}.sw-bar{padding-top:24px}.sw-overlay{padding:8vh 16px 16px}}
+@media (prefers-reduced-motion:reduce){.sw-overlay{animation:none}.sw-note,.sw-swatch,.sw-button,.sw-icon-button,.sw-note-check,.sw-search,.sw-composer,.sw-tab,.sw-empty-action,.sw-toast-action{transition:none}}
+/* Dark palette: a sticky note is still coloured paper, not a grey tile. Each
+   hue has a frozen dark-paper value derived in OKLCH; yellow is gold and
+   orange is rust so they never collapse into the same brown. Borders are a
+   translucent hairline of the light paper; hover and pin lift the same paper. */
+body[data-ds-dark-theme] .sw-note{--sw-paper:var(--sw-dark,color-mix(in oklab,var(--sw-color) 30%,var(--dsw-alias-bg-layer-1)));background:var(--sw-paper);border-color:color-mix(in srgb,var(--sw-color) 34%,transparent)}
+body[data-ds-dark-theme] .sw-note:hover{background:color-mix(in oklab,white 6%,var(--sw-paper));border-color:color-mix(in srgb,var(--sw-color) 50%,transparent)}
+body[data-ds-dark-theme] .sw-note.is-pinned{background:color-mix(in oklab,white 9%,var(--sw-paper));border-color:color-mix(in srgb,var(--sw-color) 60%,transparent)}
+body[data-ds-dark-theme] .sw-note.is-done{background:color-mix(in oklab,var(--sw-paper) 58%,var(--dsw-alias-bg-layer-1));border-color:var(--dsw-alias-border-l2)}
+body[data-ds-dark-theme] .sw-note-time,body[data-ds-dark-theme] .sw-note-check{color:var(--dsw-alias-label-secondary)}
+body[data-ds-dark-theme] .sw-note-actions{background:var(--dsw-alias-bg-layer-2)}
+body[data-ds-dark-theme] .sw-composer-input::placeholder,body[data-ds-dark-theme] .sw-search input::placeholder{color:var(--dsw-alias-label-tertiary)}
+body[data-ds-dark-theme] .sw-page .sw-composer{background:color-mix(in oklab,var(--sw-color) 10%,var(--dsw-alias-bg-layer-2))}
+body[data-ds-dark-theme] .sw-overlay-panel{background:color-mix(in oklab,var(--sw-color) 8%,var(--dsw-alias-bg-layer-2));border-color:color-mix(in srgb,var(--sw-color) 22%,var(--dsw-alias-border-l3))}
+body[data-ds-dark-theme] .sw-kbd{background:var(--dsw-alias-bg-layer-2)}
+body[data-ds-dark-theme] .sw-tab{color:var(--dsw-alias-label-secondary)}
+body[data-ds-dark-theme] .sw-hint{color:var(--dsw-alias-label-tertiary)}
 `
 
     // ── plugin ─────────────────────────────────────────────────────────────
 
     /** Services this browser plugin needs before it activates. */
-    const inject = ['slots', 'locale', 'sessions', 'workspaces', 'uiWorkspace', 'uiConversation']
+    const inject = ['slots', 'locale']
 
     /**
-     * The small service face both the page and the selection surface share.
-     * @param ctx - the browser plugin context with every injected service.
-     * @param bookmarkStore - the browser-local bookmark index.
-     */
-    function createBridge(ctx, bookmarkStore) {
-      const { sessions, workspaces, uiWorkspace, uiConversation } = ctx
-
-      const isArchived = (sessionId) => workspaces.list.getSnapshot().archivedSessionIds.includes(sessionId)
-      const sessionTitle = (sessionId, fallback) =>
-        sessions.list.getSnapshot().byId[sessionId]?.displayTitle || fallback || sessionId
-      /** Resolve the turn's `turn/start` seq from the whole-log outline, when present. */
-      const turnSeq = (sessionId, turn) => {
-        if (!Number.isInteger(turn) || turn <= 0) return undefined
-        try {
-          const outline = sessions.binding(sessionId)?.session.projections.faceOf('turnOutline').getSnapshot()
-          return Array.isArray(outline) ? outline.find((entry) => entry.turn === turn)?.seq : undefined
-        } catch (_error) {
-          return undefined
-        }
-      }
-
-      return {
-        bookmarkStore,
-        sessions,
-        workspaces,
-        uiWorkspace,
-        /** Number of mounted wall pages; the visible page owns its archive toast. */
-        mountedPages: 0,
-        /** Purges that happened while no wall page was mounted, reported on the next visit. */
-        pendingArchiveNotice: 0,
-        isArchived,
-        sessionTitle,
-        /** Purge bookmarks whose Session is already archived; safe to call at any time. */
-        cleanupArchived() {
-          const snapshot = workspaces.list.getSnapshot()
-          if (snapshot.phase !== 'ready') return 0
-          const archived = new Set(snapshot.archivedSessionIds)
-          const doomed = bookmarkStore.getSnapshot().filter((bookmark) => archived.has(bookmark.sessionId))
-          if (doomed.length > 0) bookmarkStore.purge(doomed.map((bookmark) => bookmark.id))
-          return doomed.length
-        },
-        /** @returns `added`, `duplicate`, `archived`, or `empty`. */
-        addBookmark(text, sessionId, location = null) {
-          if (isArchived(sessionId)) return 'archived'
-          const where = location === null || typeof location !== 'object' ? {} : location
-          const seq = where.seq ?? turnSeq(sessionId, where.turn)
-          return bookmarkStore.add(text, sessionId, sessionTitle(sessionId), { ...where, seq })
-        },
-        quoteAvailable() {
-          return uiConversation.interactions.getSnapshot().includes(QUOTE_INTERACTION_ID)
-        },
-        quoteEligible(sessionId) {
-          const binding = sessions.binding(sessionId)
-          if (binding === undefined) return false
-          const snapshot = binding.session.getSnapshot()
-          return !snapshot.removed && (snapshot.subagent === null || snapshot.subagent.address.mode === 'continuable')
-        },
-      }
-    }
-
-    /**
-     * Contribute the sidebar entry, its panel page, the shared stylesheet, and
-     * the selection action shared with the shipped quote surface.
+     * Contribute the sidebar entry, its wall page, the shared stylesheet, the
+     * one dialog editor, and the capture command.
      * @param ctx - the browser plugin context.
      */
     function apply(ctx) {
       ctx.effect(() => ctx.locale.register(NS, STRINGS), 'sticky-wall: dictionaries')
-
       const t = ctx.locale.bind(NS)
-      const bookmarkStore = createBookmarkStore()
-      const bridge = createBridge(ctx, bookmarkStore)
+      const store = createStore()
+      const editor = createSignal(null)
+      /** The page composer's draft survives switching panels within the session. */
+      const composerDraft = createSignal('')
+      /** Actual keycaps of the capture command, once the shortcut service has them. */
+      const hotkey = createSignal(null)
+      /** The frame-level status line; see `ToastHost`. */
+      const toast = createSignal(null)
+      /** Notes deleted inside the current undo window, kept outside the page. */
+      const pendingDeletes = []
+      let toastTimer = 0
+
+      function dismissToast() {
+        window.clearTimeout(toastTimer)
+        toast.set(null)
+      }
+
+      function restorePendingDeletes() {
+        for (const note of pendingDeletes.splice(0, pendingDeletes.length)) store.restoreNote(note)
+      }
+
+      function showToast(message, action, kind) {
+        const current = toast.get()
+        // A pending delete undo must not be replaced by a friendly "copied";
+        // another delete extends the same undo instead.
+        if (current !== null && current.kind === 'delete' && kind !== 'delete') return
+        window.clearTimeout(toastTimer)
+        toast.set({ message, action, kind })
+        toastTimer = window.setTimeout(() => {
+          const value = toast.get()
+          if (value !== null && value.kind === 'delete') pendingDeletes.length = 0
+          toast.set(null)
+        }, TOAST_MS)
+      }
+
+      const toastApi = {
+        dismiss: dismissToast,
+        info(message) {
+          showToast(message, null, 'info')
+        },
+        undoable(message, run) {
+          showToast(message, { label: t('undo'), run }, 'info')
+        },
+        deleted(note) {
+          pendingDeletes.push(note)
+          showToast(t('notesDeleted', { n: pendingDeletes.length }), { label: t('undo'), run: restorePendingDeletes }, 'delete')
+        },
+      }
+
+      ctx.effect(() => () => {
+        window.clearTimeout(toastTimer)
+        pendingDeletes.length = 0
+      }, 'sticky-wall: toast timer')
 
       ctx.effect(() => {
         const style = document.createElement('style')
-        style.dataset.dshPlugin = 'sticky-wall'
+        style.dataset.dshPlugin = PANEL_ID
         style.textContent = STYLES
         document.head.appendChild(style)
         return () => style.remove()
       }, 'sticky-wall: styles')
 
-      // Another window of the same page may add or remove bookmarks.
+      // Another window of the same page may add, edit, finish, or remove notes.
       ctx.effect(() => {
         const sync = (event) => {
-          if (event.key === BOOKMARKS_KEY) bookmarkStore.reload()
+          if (event.key === NOTES_KEY || event.key === PREFS_KEY) store.reload()
         }
         window.addEventListener('storage', sync)
         return () => window.removeEventListener('storage', sync)
-      }, 'sticky-wall: bookmark storage sync')
+      }, 'sticky-wall: storage sync')
 
-      // Archive cleanup must not depend on the wall page being open; a purge
-      // that happens while it is closed is reported on the next visit.
-      ctx.effect(() => {
-        const cleanup = () => {
-          if (bridge.mountedPages !== 0) return
-          const purged = bridge.cleanupArchived()
-          if (purged > 0) bridge.pendingArchiveNotice += purged
-        }
-        const dispose = ctx.workspaces.list.subscribe(cleanup)
-        cleanup()
-        return () => dispose()
-      }, 'sticky-wall: archived bookmark cleanup')
+      ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+        name: 'sidebar.panellist',
+        id: PANEL_ID,
+        order: 20,
+        locale: NS,
+        label: () => t('panel'),
+      }, StickyWallIcon))
 
-      // A bookmark jump opens the Session and, once Chat has rendered the
-      // remembered Turn/Node, scrolls that row into view and flashes it.
-      let jumpGeneration = 0
-      let activeLocator = null
-      let disposed = false
-      ctx.effect(() => () => {
-        disposed = true
-        jumpGeneration += 1
-        activeLocator?.close()
-        activeLocator = null
-        for (const element of document.querySelectorAll('.sw-bookmark-jump')) element.classList.remove('sw-bookmark-jump')
-      }, 'sticky-wall: jump lifecycle')
-
-      const isVisible = (element) => element.getClientRects().length > 0
-
-      function findJumpSeat(bookmark) {
-        const seats = [...document.querySelectorAll('[data-chat-node-key], [data-chat-turn]')]
-        // Prefer the exact seat even while it is hidden behind a collapsed
-        // process group: expandSeat() opens that group, whereas a visible Turn
-        // header would only outline the whole Turn.
-        if (bookmark.nodeKey !== undefined) {
-          const exact = seats.find((element) => element.getAttribute('data-chat-node-key') === bookmark.nodeKey)
-          if (exact !== undefined) return exact
-        }
-        if (bookmark.flowKey !== undefined) {
-          const exact = seats.find((element) => element.getAttribute('data-chat-flow-key') === bookmark.flowKey)
-          if (exact !== undefined) return exact
-        }
-        if (bookmark.turn !== undefined) {
-          const turn = String(bookmark.turn)
-          const sameTurn = seats.filter((element) => element.getAttribute('data-chat-turn') === turn)
-          return sameTurn.find(isVisible) ?? sameTurn[0] ?? null
-        }
-        return null
-      }
-
-      /**
-       * Open the collapsed process layers around a seat: the Turn's process
-       * header, the step-process group, and the seat's own disclosure row.
-       * Bookmarked reasoning/tool text lives under all three when a past Turn
-       * is collapsed, while the seat itself can stay in the DOM.
-       */
-      function expandSeat(seat) {
-        const open = (control) => {
-          if (control === null || control === undefined) return
-          control.click()
-          // Programmatic clicks can leave the host's blue focus ring around a
-          // process header; the yellow locator must be the only target marker.
-          if (typeof control.blur === 'function') control.blur()
-        }
-        const turn = Number(seat.getAttribute('data-chat-turn'))
-        if (Number.isInteger(turn) && turn > 0) {
-          const process = [...document.querySelectorAll('[data-chat-flow-kind="turn-process"]')]
-            .find((element) => element.getAttribute('data-chat-turn') === String(turn))
-          open(process?.querySelector('button[aria-expanded="false"]'))
-        }
-        const group = seat.closest('[data-step-process]')
-        if (group !== null) {
-          const control = [...group.querySelectorAll('button[aria-expanded="false"], [role="button"][aria-expanded="false"]')]
-            .find((element) => element.closest('[data-chat-node-key]') === null)
-          open(control)
-        }
-        open(seat.querySelector('[data-disclosure-row][aria-expanded="false"]'))
-      }
-
-      /** Old bookmarks carry only text; find the visible message that contains it. */
-      function findTextSeat(bookmark) {
-        const needle = bookmark.text.slice(0, 80).trim()
-        if (needle === '') return null
-        const sources = [...document.querySelectorAll('[data-text-interaction-source]')]
-        const source = sources.find((element) => (element.innerText || element.textContent || '').includes(needle))
-        if (source === undefined) return null
-        return source.closest('[data-chat-node-key], [data-chat-turn]') ?? source
-      }
-
-      /** Build a Range for a character span inside one rendered source element. */
-      function rangeFromOffsets(root, start, end) {
-        const total = (root.textContent ?? '').length
-        const from = Math.max(0, Math.min(start, total))
-        const to = Math.max(from, Math.min(end, total))
-        if (to <= from) return null
-        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
-        let position = 0
-        let startNode = null
-        let startOffset = 0
-        let endNode = null
-        let endOffset = 0
-        let node = walker.nextNode()
-        while (node !== null) {
-          const length = node.data.length
-          if (startNode === null && from <= position + length) {
-            startNode = node
-            startOffset = from - position
-          }
-          if (endNode === null && to <= position + length) {
-            endNode = node
-            endOffset = to - position
-            break
-          }
-          position += length
-          node = walker.nextNode()
-        }
-        if (startNode === null || endNode === null) return null
-        const range = document.createRange()
-        range.setStart(startNode, startOffset)
-        range.setEnd(endNode, endOffset)
-        return range
-      }
-
-      function normalizeSelectionText(text) {
-        return text.replace(/\s+/g, ' ').trim()
-      }
-
-      function resolvePath(root, path) {
-        let node = root
-        for (const index of path) {
-          const child = node.childNodes[index]
-          if (child === undefined) return null
-          node = child
-        }
-        return node
-      }
-
-      function validOffset(node, offset) {
-        return Number.isInteger(offset) && offset >= 0
-          && offset <= (node.nodeType === 3 ? node.data.length : node.childNodes.length)
-      }
-
-      /** Rebuild the exact captured DOM Range through the stored child-index paths. */
-      function rangeFromPaths(source, bookmark) {
-        const startNode = resolvePath(source, bookmark.startPath)
-        const endNode = resolvePath(source, bookmark.endPath)
-        if (startNode === null || endNode === null) return null
-        if (!validOffset(startNode, bookmark.startOffset) || !validOffset(endNode, bookmark.endOffset)) return null
-        try {
-          const range = document.createRange()
-          range.setStart(startNode, bookmark.startOffset)
-          range.setEnd(endNode, bookmark.endOffset)
-          if (range.collapsed) return null
-          const actual = normalizeSelectionText(range.toString())
-          const expected = normalizeSelectionText(bookmark.text)
-          if (actual === '' || expected === '') return null
-          if (actual !== expected && !actual.includes(expected) && !expected.includes(actual)) return null
-          return range
-        } catch (_error) {
-          return null
-        }
-      }
-
-      /** Find the exact selected words in a rendered seat, not merely its row. */
-      function locateRange(bookmark, seat) {
-        const text = typeof bookmark.text === 'string' ? bookmark.text : ''
-        if (text === '') return null
-        const sources = textSources(seat)
-
-        // The captured DOM path survives whitespace projection and block
-        // separators; it is the most precise anchor when the markup is stable.
-        if (validPath(bookmark.startPath) && validPath(bookmark.endPath)
-          && Number.isInteger(bookmark.startOffset) && Number.isInteger(bookmark.endOffset)) {
-          let source
-          if (bookmark.sourceHash !== undefined) {
-            source = sources.find((candidate) => {
-              const content = candidate.textContent ?? ''
-              return textHash(content) === bookmark.sourceHash
-                && (bookmark.sourceLength === undefined || content.length === bookmark.sourceLength)
-            })
-          }
-          if (source === undefined && Number.isInteger(bookmark.sourceIndex)) {
-            source = sources[bookmark.sourceIndex]
-          }
-          if (source !== undefined && bookmark.prefix !== undefined
-            && !(source.textContent ?? '').includes(bookmark.prefix)) source = undefined
-          if (source === undefined) {
-            const needle = bookmark.prefix ?? text.slice(0, 40)
-            source = sources.find((candidate) => (candidate.textContent ?? '').includes(needle))
-          }
-          if (source !== undefined) {
-            const range = rangeFromPaths(source, bookmark)
-            if (range !== null) return { range, source, score: 4 }
-          }
-        }
-
-        let best = null
-        for (const source of sources) {
-          const content = source.textContent ?? ''
-          let at = -1
-          if (Number.isInteger(bookmark.offset)) {
-            const offset = Math.min(bookmark.offset, content.length)
-            if (content.slice(offset, offset + text.length) === text) at = offset
-            else {
-              const near = content.indexOf(text, Math.max(0, offset - 24))
-              if (near >= 0 && Math.abs(near - offset) <= 32) at = near
-            }
-          }
-          if (at < 0) at = content.indexOf(text)
-          if (at < 0 && text.length > 240) at = content.indexOf(text.slice(0, 240))
-          if (at < 0) continue
-          const end = Math.min(content.length, at + text.length)
-          const range = rangeFromOffsets(source, at, end)
-          if (range === null) continue
-          const prefixOk = bookmark.prefix === undefined
-            || content.slice(Math.max(0, at - bookmark.prefix.length), at) === bookmark.prefix
-          const suffixOk = bookmark.suffix === undefined
-            || content.slice(end, end + bookmark.suffix.length) === bookmark.suffix
-          const score = (prefixOk ? 2 : 0) + (suffixOk ? 1 : 0)
-          if (best === null || score > best.score) best = { range, source, score }
-          if (score === 3) break
-        }
-        return best
-      }
-
-      /**
-       * Last-resort text search across the rendered window. A collapsed
-       * reasoning preview can be replaced by its full body, and the selected
-       * sentence may live in a sibling final-answer seat; score by the saved
-       * seat/turn and surrounding words instead of taking the first match.
-       */
-      function locateAnyRange(bookmark) {
-        const text = typeof bookmark.text === 'string' ? bookmark.text : ''
-        if (text === '') return null
-        const needle = text.length > 240 ? text.slice(0, 240) : text
-        let best = null
-        for (const source of document.querySelectorAll('[data-text-interaction-source]')) {
-          const content = source.textContent ?? ''
-          const at = content.indexOf(needle)
-          if (at < 0) continue
-          const end = Math.min(content.length, at + text.length)
-          const range = rangeFromOffsets(source, at, end)
-          if (range === null) continue
-          const seat = source.closest('[data-chat-node-key], [data-chat-turn]')
-          const seatKey = seat?.getAttribute('data-chat-node-key')
-          const turn = seat?.getAttribute('data-chat-turn')
-          let score = 0
-          if (bookmark.sourceHash !== undefined
-            && textHash(content) === bookmark.sourceHash
-            && (bookmark.sourceLength === undefined || content.length === bookmark.sourceLength)) score += 16
-          if (seatKey !== undefined && seatKey === bookmark.nodeKey) score += 8
-          else if (turn !== undefined && bookmark.turn !== undefined && turn === String(bookmark.turn)) score += 4
-          if (bookmark.prefix !== undefined
-            && content.slice(Math.max(0, at - bookmark.prefix.length), at) === bookmark.prefix) score += 2
-          if (bookmark.suffix !== undefined
-            && content.slice(end, end + bookmark.suffix.length) === bookmark.suffix) score += 1
-          if (score > 0 && (best === null || score > best.score)) best = { range, source, score }
-          if (best !== null && best.score >= 16) break
-        }
-        return best
-      }
-
-      /** Scroll the first line of a Range into the middle of its viewport. */
-      function revealRange(range) {
-        const node = range.startContainer
-        const element = node instanceof Element ? node : node.parentElement
-        if (element === null) return false
-        try {
-          element.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'auto' })
-          const rect = range.getClientRects()[0] ?? range.getBoundingClientRect()
-          if (rect.width === 0 && rect.height === 0) return false
-          let scroller = element
-          while (scroller !== null && scroller !== document.body) {
-            const style = getComputedStyle(scroller)
-            if (/(auto|scroll)/.test(style.overflowY) && scroller.scrollHeight > scroller.clientHeight + 4) break
-            scroller = scroller.parentElement
-          }
-          if (scroller === null || scroller === document.body || scroller === document.documentElement) return true
-          const box = scroller.getBoundingClientRect()
-          const top = scroller.scrollTop + rect.top - box.top - (scroller.clientHeight - rect.height) / 2
-          scroller.scrollTo({ top: Math.max(0, top), behavior: 'auto' })
-          return true
-        } catch (_error) {
-          return false
-        }
-      }
-
-      function flashSeat(seat, generation) {
-        try {
-          seat.scrollIntoView({ block: 'center', behavior: 'auto' })
-          seat.classList.add('sw-bookmark-jump')
-          window.setTimeout(() => {
-            if (generation !== jumpGeneration) return
-            for (const element of document.querySelectorAll('.sw-bookmark-jump')) element.classList.remove('sw-bookmark-jump')
-          }, 2600)
-        } catch (_error) { /* a detached seat is not worth surfacing */ }
-      }
-
-      /**
-       * The yellow box locator: fixed rectangles over the exact Range (or the
-       * message when the words are unavailable), following scroll. No label,
-       * badge, or close control is attached; it clears itself after 12s.
-       */
-      function createLocator(generation) {
-        const layer = document.createElement('div')
-        layer.className = 'sw-jump-locator'
-        const boxes = []
-        for (let index = 0; index < 24; index += 1) {
-          const box = document.createElement('div')
-          box.className = 'sw-jump-locator-box'
-          box.hidden = true
-          layer.appendChild(box)
-          boxes.push(box)
-        }
-        layer.hidden = true
-        document.body.appendChild(layer)
-
-        let range = null
-        let seat = null
-        let closed = false
-        let timer = 0
-        let locator = null
-
-        const close = () => {
-          if (closed) return
-          closed = true
-          window.clearTimeout(timer)
-          window.removeEventListener('scroll', update, true)
-          window.removeEventListener('resize', update)
-          layer.remove()
-          if (activeLocator === locator) activeLocator = null
-        }
-
-        const update = () => {
-          if (closed) return
-          if (disposed || generation !== jumpGeneration) {
-            close()
-            return
-          }
-          let rects = []
-          if (range !== null && range.startContainer.isConnected) {
-            rects = [...range.getClientRects()].filter((rect) => rect.width > 0 && rect.height > 0)
-          }
-          if (rects.length === 0 && seat !== null && seat.isConnected) {
-            const rect = seat.getBoundingClientRect()
-            if (rect.width > 0 || rect.height > 0) rects = [rect]
-          }
-          if (rects.length === 0) {
-            layer.hidden = true
-            return
-          }
-          layer.hidden = false
-          boxes.forEach((box, index) => {
-            const rect = rects[index]
-            if (rect === undefined) {
-              box.hidden = true
-              return
-            }
-            box.hidden = false
-            box.style.left = `${Math.round(rect.left - 2)}px`
-            box.style.top = `${Math.round(rect.top - 2)}px`
-            box.style.width = `${Math.round(rect.width + 4)}px`
-            box.style.height = `${Math.round(rect.height + 4)}px`
-          })
-        }
-
-        locator = {
-          render(nextRange, nextSeat) {
-            if (closed) return
-            if (nextRange !== null) range = nextRange
-            if (nextSeat !== null) seat = nextSeat
-            update()
-          },
-          close,
-        }
-
-        window.addEventListener('scroll', update, true)
-        window.addEventListener('resize', update)
-        timer = window.setTimeout(close, 12000)
-        return locator
-      }
-
-      async function performJump(bookmark, generation) {
-        if (disposed || generation !== jumpGeneration) return
-        if (bookmark.turn === undefined && bookmark.seq === undefined && bookmark.nodeKey === undefined
-          && (typeof bookmark.text !== 'string' || bookmark.text.trim() === '')) return
-        const wait = (ms) => new Promise((resolve) => window.setTimeout(resolve, ms))
-        const alive = () => !disposed && generation === jumpGeneration
-
-        let binding
-        for (let attempt = 0; attempt < 40 && alive() && binding === undefined; attempt += 1) {
-          binding = ctx.sessions.binding(bookmark.sessionId)
-          if (binding === undefined) await wait(100)
-        }
-        if (binding === undefined || !alive()) return
-
-        if (bookmark.seq !== undefined) {
-          try {
-            // A failed paging request leaves the current window in place.
-            await Promise.race([binding.session.loadThrough(bookmark.seq), wait(8000)])
-          } catch (_error) { /* keep the jump best-effort */ }
-          if (!alive()) return
-        }
-
-        let seat = null
-        for (let attempt = 0; attempt < 60 && alive() && seat === null; attempt += 1) {
-          seat = findJumpSeat(bookmark) ?? findTextSeat(bookmark)
-          if (seat === null) await wait(100)
-        }
-        if (seat === null || !alive()) return
-
-        // Past Turns render their process/reasoning layers collapsed. The
-        // target seat stays in the DOM but its text source does not exist until
-        // the three disclosure levels are opened; do that before locating.
-        for (let attempt = 0; attempt < 4 && alive(); attempt += 1) {
-          const current = findJumpSeat(bookmark) ?? seat
-          if (current.closest('[hidden]') === null && current.querySelector('[data-text-interaction-source]') !== null) break
-          expandSeat(current)
-          await wait(140)
-        }
-        seat = findJumpSeat(bookmark) ?? seat
-        if (!alive()) return
-
-        try {
-          activeLocator = createLocator(generation)
-        } catch (_error) {
-          activeLocator = null
-        }
-        for (const element of document.querySelectorAll('.sw-bookmark-jump')) element.classList.remove('sw-bookmark-jump')
-        const paint = (targetSeat) => {
-          let located = locateRange(bookmark, targetSeat)
-          if (located === null) located = locateAnyRange(bookmark)
-          if (located !== null) {
-            const revealed = revealRange(located.range)
-            if (activeLocator !== null) {
-              activeLocator.render(revealed ? located.range : null, targetSeat)
-              return true
-            }
-            flashSeat(targetSeat, generation)
-            return true
-          }
-          if (activeLocator !== null) {
-            activeLocator.render(null, targetSeat)
-            return true
-          }
-          flashSeat(targetSeat, generation)
-          return true
-        }
-
-        paint(seat)
-        // The view's own position restoration and the expansion layout can
-        // settle over several frames; re-center the live range more than once.
-        for (const delay of [260, 700, 1200]) {
-          window.setTimeout(() => {
-            if (!alive()) return
-            const current = findJumpSeat(bookmark) ?? findTextSeat(bookmark)
-            if (current !== null) paint(current)
-          }, delay)
-        }
-      }
-
-      bridge.jumpToBookmark = (bookmark) => {
-        if (bridge.isArchived(bookmark.sessionId)) return false
-        activeLocator?.close()
-        activeLocator = null
-        const generation = ++jumpGeneration
-        try {
-          ctx.uiWorkspace.openSession(bookmark.sessionId)
-        } catch (_error) {
-          return false
-        }
-        void performJump(bookmark, generation)
-        return true
-      }
-
-      // Quote owns the selection surface in this composition; replacing that
-      // keyed entry keeps its Quote action and adds Bookmark to the same pill.
-      // The context-menu trigger is a second way in when Quote declines.
-      ctx.effect(() => ctx.uiConversation.interactions.register({
-        id: BOOKMARK_INTERACTION_ID,
-        onInteraction(request) {
-          const text = request.readText()
-          if (text === null || text.trim() === '') return
-          const quoteOwnsGesture = bridge.quoteAvailable() && bridge.quoteEligible(request.sessionId)
-          // A normal Session keeps its native context menu (Copy and friends);
-          // Quote already offers the floating pill there. The bookmark-only
-          // surface is the fallback where Quote declines.
-          if (request.trigger === 'contextmenu') {
-            if (quoteOwnsGesture) return
-            request.preventDefault()
-            request.open()
-            return
-          }
-          if (quoteOwnsGesture) return
-          request.open()
-        },
-      }), 'sticky-wall: selection interaction')
-
-      const surfaceInject = () => ({ addBookmark: bridge.addBookmark, quoteAvailable: bridge.quoteAvailable })
-      ctx.slots.inject('conversation.chat.text-interaction', () => [
-        ctx.slots.register({ name: 'conversation.chat.text-interaction', key: BOOKMARK_INTERACTION_ID, locale: NS, inject: surfaceInject }, SelectionSurface),
-        ctx.slots.register({ name: 'conversation.chat.text-interaction', key: QUOTE_INTERACTION_ID, priority: -1000, locale: NS, inject: surfaceInject }, SelectionSurface),
-      ])
-
-      ctx.slots.inject('sidebar.panellist', () =>
-        ctx.slots.register({ name: 'sidebar.panellist', id: PANEL_ID, order: 20, locale: NS, label: () => t('panel') }, StickyWallIcon),
-      )
-
-      const Page = (props) => h(StickyWallPage, { ...props, bridge })
+      const Page = (props) => h(WallPage, { ...props, t, store, editor, hotkey, composerDraft, toastApi })
       ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: PANEL_ID, locale: NS }, Page))
+
+      const Overlay = (props) => h(EditorOverlay, { ...props, t, store, editor, hotkey })
+      ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+        name: 'shell.overlay',
+        id: PANEL_ID + '.editor',
+        order: 30,
+        locale: NS,
+      }, Overlay))
+
+      const Toast = (props) => h(ToastHost, { ...props, toast, toastApi })
+      ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+        name: 'shell.overlay',
+        id: PANEL_ID + '.toast',
+        order: 31,
+        locale: NS,
+      }, Toast))
+
+      // Optional: a profile without the shortcut service keeps every surface,
+      // it just cannot open capture from the keyboard.
+      ctx.inject(['shortcuts'], (scope) => {
+        scope.effect(() => {
+          let dispose
+          try {
+            dispose = scope.shortcuts.register({
+              id: CAPTURE_ID,
+              label: () => t('capture'),
+              aliases: ['sticky note', 'new note', '便签', '笔记'],
+              defaults: {
+                'desktop:macos': { code: 'KeyK', modifiers: ['primary', 'shift'] },
+                'desktop:windows': { code: 'KeyK', modifiers: ['primary', 'shift'] },
+                'desktop:linux': { code: 'KeyK', modifiers: ['primary', 'shift'] },
+                'web:macos': { code: 'KeyK', modifiers: ['primary', 'shift'] },
+                'web:windows': { code: 'KeyK', modifiers: ['primary', 'shift'] },
+              },
+              regions: ['page', 'editable'],
+              modals: [],
+              resolve: () => ({
+                status: 'handled',
+                run: () => {
+                  // Never replace an edit in progress with an empty capture.
+                  if (editor.get() === null) editor.openCreate()
+                },
+              }),
+            })
+          } catch (error) {
+            // A conflicting combination is the app's to keep; the wall still works.
+            console.warn('[sticky-wall] capture shortcut unavailable:', error)
+            return undefined
+          }
+          const entry = scope.shortcuts.catalog.getSnapshot().find((item) => item.id === CAPTURE_ID)
+          hotkey.set(entry !== undefined && Array.isArray(entry.keys) && entry.keys.length > 0
+            ? entry.keys.slice()
+            : null)
+          return dispose
+        }, 'sticky-wall: capture shortcut')
+      })
     }
 
     return { inject, apply }

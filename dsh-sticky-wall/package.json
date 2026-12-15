@@ -1,8 +1,8 @@
 {
   "name": "@local/dsh-sticky-wall",
-  "version": "1.4.4",
+  "version": "3.0.0",
   "private": true,
-  "description": "A sticky-note wall and session bookmark index in the DSH Web sidebar.",
+  "description": "A notes-only sticky wall in the DSH Web sidebar: capture with one shortcut, keep notes across windows, find them by search, pin or paper color, and mark them done when handled.",
   "type": "module",
   "main": "index.js",
   "license": "MIT",
@@ -21,10 +21,15 @@
     "dsh-plugin",
     "sticky-notes",
     "notes",
-    "bookmarks",
-    "session",
+    "capture",
+    "shortcut",
     "sidebar",
-    "memo"
+    "memo",
+    "todo",
+    "done",
+    "便签",
+    "灵感",
+    "待办"
   ],
   "exports": {
     ".": "./index.js",

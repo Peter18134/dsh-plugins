@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Sticky Wall · 便签墙",
-    "description": "A sticky-note wall and a session bookmark index in the left sidebar: capture an idea, pin what matters, and bookmark selected chat text by session. Open a bookmark to expand collapsed process layers, jump back to its exact words, and mark them clearly; archiving a session removes its bookmarks."
+    "description": "Notes only: press ⌘/Ctrl + Shift + K anywhere to capture a note and press Enter to drop it on the sidebar wall. The wall page handles search, pinning, six paper colors, editing, and undoable deletes, while the browser's native multi-column layout packs notes of any length. Handling a note moves it to Done, off the wall but recoverable. Notes stay in this browser; chat bookmarks are gone."
   }
 }
