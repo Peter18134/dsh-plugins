@@ -178,7 +178,8 @@ function verifyBundlePatch(dir, manifest, where) {
   const text = readText(file)
   check(/^\s*-\s*insert:/m.test(text), where, 'bundle patch has no top-level "- insert:" list')
   const names = [...text.matchAll(/name:\s*(['"])([^'"]+)\1/g)].map((match) => match[2])
-  check(names.includes(manifest.name), where, `bundle patch does not insert a row named ${manifest.name} (found: ${names.join(', ') || 'none'})`)
+  const accepted = names.some((name) => name === manifest.name || name.startsWith(`${manifest.name}/`))
+  check(accepted, where, `bundle patch does not insert a row named ${manifest.name} or a package subpath (found: ${names.join(', ') || 'none'})`)
   const ids = [...text.matchAll(/(?:^|\s)id:\s*([A-Za-z0-9_.-]+)/gm)].map((match) => match[1])
   check(ids.length > 0, where, 'bundle patch has no row id')
 }
